@@ -34,7 +34,7 @@ Rectangle {
             ThemeText { Layout.fillWidth: true; visible: root.showAppName; text: root.details ? root.details.appName : ""; textRole: "label"; textFormat: Text.PlainText; font.pixelSize: 11; color: Theme.surfaceVariantText; elide: Text.ElideRight }
             Item { Layout.fillWidth: true; visible: !root.showAppName }
             ThemeText { text: root.details ? NotificationService.age(root.details.receivedAt) : ""; textRole: "body"; font.pixelSize: 10; color: Theme.surfaceVariantText }
-            ThemeButton { text: "󰆴"; iconOnly: true; surfaceColor: root.color; tooltip: "Dismiss"; implicitWidth: 24; implicitHeight: 24; opacity: cardHover.hovered || root.activeFocus || activeFocus ? 1 : 0; enabled: opacity > 0; onClicked: if (root.details) root.details.dismiss() }
+            ThemeButton { text: Icons.trash; iconOnly: true; surfaceColor: root.color; tooltip: "Dismiss"; implicitWidth: 24; implicitHeight: 24; opacity: cardHover.hovered || root.activeFocus || activeFocus ? 1 : 0; enabled: opacity > 0; onClicked: if (root.details) root.details.dismiss() }
         }
         ThemeText {
             Layout.fillWidth: true

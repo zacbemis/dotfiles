@@ -27,7 +27,38 @@ M.colors = {
   deleted = "#c74e39",
 }
 
-function M.apply()
+local function mix(color, other, amount)
+  local out = "#"
+  for i = 2, 6, 2 do
+    local a = tonumber(color:sub(i, i + 1), 16)
+    local b = tonumber(other:sub(i, i + 1), 16)
+    out = out .. string.format("%02x", math.floor(a * (1 - amount) + b * amount + 0.5))
+  end
+  return out
+end
+
+local function surfaces(bg)
+  local c = M.colors
+  if not bg then
+    return {
+      background = c.background,
+      panel = c.panel,
+      floating = c.floating,
+      cursorline = c.cursorline,
+      selection = c.selection,
+    }
+  end
+  local mantle = mix(bg, "#000000", 0.08)
+  return {
+    background = bg,
+    panel = mantle,
+    floating = mantle,
+    cursorline = mix(bg, c.text, 0.08),
+    selection = mix(bg, c.text, 0.22),
+  }
+end
+
+function M.apply(bg)
   vim.o.background = "dark"
   vim.cmd("highlight clear")
   if vim.fn.exists("syntax_on") == 1 then
@@ -35,38 +66,39 @@ function M.apply()
   end
   vim.g.colors_name = "dotfiles"
   local c = M.colors
+  local s = surfaces(bg)
   local groups = {
-    -- Editor/UI defaults; wallpaper.lua overrides only their backgrounds.
-    Normal = { fg = c.text, bg = c.background },
-    NormalNC = { fg = c.text, bg = c.background },
-    NormalFloat = { fg = c.text, bg = c.floating },
-    FloatBorder = { fg = c.muted, bg = c.floating },
-    FloatTitle = { fg = c.blue, bg = c.floating, bold = true },
-    SignColumn = { bg = c.background },
-    FoldColumn = { fg = c.muted, bg = c.background },
-    EndOfBuffer = { fg = c.muted, bg = c.background },
+    -- Editor/UI surfaces follow the wallpaper background when supplied.
+    Normal = { fg = c.text, bg = s.background },
+    NormalNC = { fg = c.text, bg = s.background },
+    NormalFloat = { fg = c.text, bg = s.floating },
+    FloatBorder = { fg = c.muted, bg = s.floating },
+    FloatTitle = { fg = c.blue, bg = s.floating, bold = true },
+    SignColumn = { bg = s.background },
+    FoldColumn = { fg = c.muted, bg = s.background },
+    EndOfBuffer = { fg = c.muted, bg = s.background },
     NonText = { fg = c.muted },
     Whitespace = { fg = "#505050" },
-    LineNr = { fg = "#6e7681", bg = c.background },
-    CursorLineNr = { fg = c.text, bg = c.background },
-    CursorLine = { bg = c.cursorline },
-    CursorColumn = { bg = c.cursorline },
-    ColorColumn = { bg = c.cursorline },
-    Folded = { fg = c.muted, bg = c.panel },
-    WinSeparator = { fg = "#505050", bg = c.background },
-    StatusLine = { fg = c.text, bg = c.panel },
-    StatusLineNC = { fg = c.muted, bg = c.panel },
-    TabLine = { fg = c.muted, bg = c.panel },
-    TabLineSel = { fg = c.text, bg = c.background, bold = true },
-    TabLineFill = { bg = c.panel },
-    Visual = { bg = c.selection },
+    LineNr = { fg = "#6e7681", bg = s.background },
+    CursorLineNr = { fg = c.text, bg = s.background },
+    CursorLine = { bg = s.cursorline },
+    CursorColumn = { bg = s.cursorline },
+    ColorColumn = { bg = s.cursorline },
+    Folded = { fg = c.muted, bg = s.cursorline },
+    WinSeparator = { fg = "#505050", bg = s.background },
+    StatusLine = { fg = c.text, bg = s.panel },
+    StatusLineNC = { fg = c.muted, bg = s.panel },
+    TabLine = { fg = c.muted, bg = s.panel },
+    TabLineSel = { fg = c.text, bg = s.background, bold = true },
+    TabLineFill = { bg = s.panel },
+    Visual = { bg = s.selection },
     Search = { fg = c.text, bg = "#613315" },
     IncSearch = { fg = c.text, bg = "#515c6a", bold = true },
-    MatchParen = { fg = c.text, bg = c.selection, bold = true },
-    Pmenu = { fg = c.text, bg = c.floating },
-    PmenuSel = { fg = c.text, bg = c.selection },
-    PmenuSbar = { bg = c.panel },
-    PmenuThumb = { bg = c.muted },
+    MatchParen = { fg = c.text, bg = s.selection, bold = true },
+    Pmenu = { fg = c.text, bg = s.floating },
+    PmenuSel = { fg = c.text, bg = s.selection },
+    PmenuSbar = { bg = s.cursorline },
+    PmenuThumb = { bg = s.selection },
     Title = { fg = c.blue, bold = true },
     Directory = { fg = c.blue },
     ErrorMsg = { fg = c.error },
@@ -128,8 +160,8 @@ function M.apply()
     DiagnosticUnderlineWarn = { sp = c.warning, undercurl = true },
     DiagnosticUnderlineInfo = { sp = c.info, undercurl = true },
     DiagnosticUnderlineHint = { sp = c.type, undercurl = true },
-    LspInlayHint = { fg = c.muted, bg = c.panel },
-    LspReferenceText = { bg = c.cursorline },
+    LspInlayHint = { fg = c.muted, bg = s.panel },
+    LspReferenceText = { bg = s.cursorline },
     GitSignsAdd = { fg = c.added },
     GitSignsChange = { fg = c.changed },
     GitSignsDelete = { fg = c.deleted },
@@ -145,7 +177,7 @@ function M.apply()
     DiffviewDiffTextDelete = { bg = "#643434" },
 
     -- File explorer and completion (bufferline uses the standard UI groups).
-    NvimTreeNormal = { fg = c.text, bg = c.panel },
+    NvimTreeNormal = { fg = c.text, bg = s.panel },
     NvimTreeFolderIcon = { fg = c.blue },
     NvimTreeFolderArrowClosed = { fg = c.muted },
     NvimTreeFolderArrowOpen = { fg = c.blue },

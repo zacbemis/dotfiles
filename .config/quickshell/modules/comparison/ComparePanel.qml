@@ -21,9 +21,10 @@ PanelWindow {
     implicitHeight: toolbar.implicitHeight + 16
     Rectangle {
         anchors.fill: parent
-        radius: 10
+        radius: LayoutMetrics.rounding
         color: Theme.backgroundAlpha
         border.color: Theme.outlineVariant
+        border.width: LayoutMetrics.borderWidth
         Flow {
             id: toolbar
             x: 8; y: 8
@@ -39,9 +40,9 @@ PanelWindow {
                     onClicked: ShellProfile.select(modelData)
                 }
             }
-            ThemeButton { text: "󰒓"; iconOnly: true; tooltip: "Shell settings"; onClicked: ShellProfile.activate("settings") }
-            ThemeButton { text: "󰂚"; iconOnly: true; tooltip: "Sample notification"; onClicked: ShellProfile.activate("sample") }
-            ThemeButton { visible: FeatureSettings.osd !== "off"; text: "󰕾"; iconOnly: true; tooltip: "Preview OSD"; onClicked: root.osdPreviewRequested() }
+            ThemeButton { text: Icons.gear; iconOnly: true; tooltip: "Shell settings"; onClicked: ShellProfile.activate("settings") }
+            ThemeButton { text: Icons.bell; iconOnly: true; tooltip: "Sample notification"; onClicked: ShellProfile.activate("sample") }
+            ThemeButton { visible: FeatureSettings.osd !== "off"; text: Icons.speakerHigh; iconOnly: true; tooltip: "Preview OSD"; onClicked: root.osdPreviewRequested() }
         }
     }
 }

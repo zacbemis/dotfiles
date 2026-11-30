@@ -16,7 +16,7 @@ Standalone configuration using lazy.nvim, not LazyVim. Launch with `nvim`.
 - Slim right-edge scrollbar with a separate Git overview immediately to its left (green additions, amber changes, red deletions); drag the scrollbar or click a change to navigate.
 - Git review includes staged/unstaged files across worktrees, local/fetched remote branches and flat merge history without checkout.
 - Review sidebar matches the file explorer's connected tree, icons and Git badges; its top bar shares editor-tab surfaces and follows theme changes.
-- Fixed VS Code–inspired syntax colors with live Pywal/Matugen backgrounds.
+- Fixed VS Code–inspired syntax colors with live Wallust backgrounds.
 - PDFs open in the default browser.
 
 ## Main keys
@@ -80,8 +80,9 @@ branch or worktree row makes it the browser root without checking anything out.
 Press `gS` on a branch or worktree row. A local branch with no existing checkout
 is checked out in the current worktree; unsaved editor changes and Git's normal
 checkout protections still apply. A branch checked out elsewhere opens that
-worktree immediately in a separate Kitty window running Neovim (or a new editor tab
-if Kitty or a graphical display is unavailable). The original review stays open.
+worktree immediately in a separate Alacritty window running Neovim (or a new
+editor tab if Alacritty or a graphical display is unavailable). The original
+review stays open.
 Remote-tracking rows remain browse-only.
 
 ## Formatting defaults

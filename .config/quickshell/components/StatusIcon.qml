@@ -21,12 +21,13 @@ Item {
         + (kind === "volume" && reading.bluetooth ? ", Bluetooth" : "")
     implicitWidth: size * (kind === "battery" ? 1.2 : kind === "volume" && reading.bluetooth ? 1.5 : 1)
     implicitHeight: size
-    onReadingChanged: if (ink) ink.requestPaint()
-    onColorChanged: if (ink) ink.requestPaint()
-    onSizeChanged: if (ink) ink.requestPaint()
-    onInkSizeChanged: if (ink) ink.requestPaint()
-    onWidthChanged: if (ink) ink.requestPaint()
-    onHeightChanged: if (ink) ink.requestPaint()
+    onVisibleChanged: if (visible && ink) ink.requestPaint()
+    onReadingChanged: if (visible && ink) ink.requestPaint()
+    onColorChanged: if (visible && ink) ink.requestPaint()
+    onSizeChanged: if (visible && ink) ink.requestPaint()
+    onInkSizeChanged: if (visible && ink) ink.requestPaint()
+    onWidthChanged: if (visible && ink) ink.requestPaint()
+    onHeightChanged: if (visible && ink) ink.requestPaint()
     Canvas {
         id: ink
         anchors.horizontalCenter: parent.horizontalCenter
@@ -43,7 +44,7 @@ Item {
             c.scale(root.inkSize / 24, root.inkSize / 24);
             c.strokeStyle = root.color;
             c.fillStyle = root.color;
-            c.lineWidth = 1.8;
+            c.lineWidth = 2.2;
             c.lineCap = "round";
             c.lineJoin = "round";
             function line(x1, y1, x2, y2) { c.beginPath(); c.moveTo(x1,y1); c.lineTo(x2,y2); c.stroke(); }
@@ -62,7 +63,7 @@ Item {
                     // level, including an empty battery, on any bar backplate.
                     const points = [[14,5],[8,13],[12,13],[10,19],[18,10],[14,10]];
                     c.globalCompositeOperation = "destination-out";
-                    polygon(points); c.lineWidth = 3; c.stroke();
+                    polygon(points); c.lineWidth = 3.6; c.stroke();
                     c.globalCompositeOperation = "source-over";
                     polygon(points);
                 } else if (root.reading.full || root.reading.plugged) {
@@ -70,8 +71,8 @@ Item {
                         if (root.reading.full) { line(8,12,11,15); line(11,15,17,9); }
                         else { line(10,8,10,11); line(15,8,15,11); line(9,11,16,11); line(10,11,10,14); line(15,11,15,14); line(10,14,15,14); line(12.5,14,12.5,17); }
                     }
-                    c.globalCompositeOperation = "destination-out"; c.lineWidth = 4; badge();
-                    c.globalCompositeOperation = "source-over"; c.lineWidth = 1.8; badge();
+                    c.globalCompositeOperation = "destination-out"; c.lineWidth = 4.4; badge();
+                    c.globalCompositeOperation = "source-over"; c.lineWidth = 2.2; badge();
                 }
             } else if (root.kind === "brightness") {
                 c.beginPath(); c.arc(12,12,4,0,Math.PI*2); c.stroke();

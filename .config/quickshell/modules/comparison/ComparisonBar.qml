@@ -102,7 +102,11 @@ Scope {
             WlrLayershell.layer: WlrLayer.Top
             WlrLayershell.namespace: "quickshell-compare-" + ShellProfile.name
             anchors { top: true; left: true; right: true }
-            margins { top: bar.enzo ? 8 : 0; left: bar.enzo ? 12 : 0; right: bar.enzo ? 12 : 0 }
+            margins {
+                top: bar.enzo ? LayoutMetrics.outer.top : 0
+                left: bar.enzo ? LayoutMetrics.outer.left : 0
+                right: bar.enzo ? LayoutMetrics.outer.right : 0
+            }
             implicitHeight: enzo ? 34 : 32
             exclusiveZone: hiding && !ShellProfile.pinned ? 0 : implicitHeight
             mask: Region { width: bar.width; height: bar.revealed ? bar.height : 2 }

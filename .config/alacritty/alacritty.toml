@@ -1,0 +1,15 @@
+[general]
+import = ["~/.config/alacritty/colors.toml"]
+
+[font]
+normal = { family = "UbuntuMono Nerd Font Mono" }
+size = 15.0
+
+[window]
+padding = { x = 5, y = 5 }
+
+[keyboard]
+bindings = [
+  # Make Ctrl+Backspace use the standard terminal delete-word-backward action.
+  { key = "Backspace", mods = "Control", chars = "\u0017" },
+]

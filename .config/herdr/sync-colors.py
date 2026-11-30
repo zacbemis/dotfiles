@@ -29,7 +29,7 @@ def selection_color(palette):
     background = palette["background"]
     fallback = (255, 255, 255) if luminance(background) < 0.179 else (0, 0, 0)
     foreground = palette.get("foreground", fallback)
-    # Matugen puts its wallpaper primary in color4; Pywal derives it from the image.
+    # Wallust puts the wallpaper primary accent in color4 / normal blue.
     accent = palette.get("color4", palette.get("selection_background", foreground))
     endpoint = (255, 255, 255) if luminance(foreground) > luminance(background) else (0, 0, 0)
     # Tint the terminal background first. If the accent is too subdued, brighten
@@ -43,13 +43,54 @@ def selection_color(palette):
     raise ValueError("Palette cannot provide readable selections; keeping existing colors")
 
 
-def sync_colors(config_path: Path, palette_path: Path) -> bool:
-    palette = {
-        key: tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
+HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def parse_hex(value: str) -> tuple[int, int, int]:
+    return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def load_palette(palette_path: Path) -> dict[str, tuple[int, int, int]]:
+    text = palette_path.read_text()
+    if palette_path.suffix == ".toml":
+        try:
+            colors = tomllib.loads(text).get("colors", {})
+        except tomllib.TOMLDecodeError as error:
+            raise ValueError(f"Invalid TOML palette in {palette_path}: {error}") from error
+        if not isinstance(colors, dict):
+            return {}
+        primary = colors.get("primary") if isinstance(colors.get("primary"), dict) else {}
+        selection = colors.get("selection") if isinstance(colors.get("selection"), dict) else {}
+        normal = colors.get("normal") if isinstance(colors.get("normal"), dict) else {}
+        raw = {
+            "background": primary.get("background"),
+            "foreground": primary.get("foreground"),
+            "color4": normal.get("blue"),
+            "selection_background": selection.get("background"),
+        }
+        return {
+            key: parse_hex(value)
+            for key, value in raw.items()
+            if isinstance(value, str) and HEX_COLOR.fullmatch(value)
+        }
+    return {
+        key: parse_hex(value)
         for key, value in re.findall(
-            r"^\s*(\w+)\s+(#[0-9a-fA-F]{6})\s*(?:#.*)?$", palette_path.read_text(), re.M
+            r"^\s*(\w+)\s+(#[0-9a-fA-F]{6})\s*(?:#.*)?$", text, re.M
         )
     }
+
+
+def default_palette_path(config_home: Path) -> Path:
+    for relative in ("herdr/colors.conf", "alacritty/colors.toml"):
+        candidate = config_home / relative
+        if candidate.is_file():
+            return candidate
+    return config_home / "herdr/colors.conf"
+
+
+def sync_colors(config_path: Path, palette_path: Path) -> bool:
+    palette = load_palette(palette_path)
     if "background" not in palette:
         raise ValueError(f"No valid background in {palette_path}; keeping existing colors")
     surface = selection_color(palette)
@@ -98,7 +139,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     config_home = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     parser.add_argument("--config", type=Path, default=config_home / "herdr/config.toml")
-    parser.add_argument("--palette", type=Path, default=config_home / "kitty/colors.conf")
+    parser.add_argument("--palette", type=Path, default=default_palette_path(config_home))
     args = parser.parse_args()
     try:
         sync_colors(args.config, args.palette)

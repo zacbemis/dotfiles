@@ -40,8 +40,8 @@ AbstractButton {
             ThemeText { Layout.fillWidth: true; text: root.text; textRole: "label"; color: root.contentColor; elide: Text.ElideRight }
             ThemeText { Layout.fillWidth: true; visible: root.subtitle !== ""; text: root.subtitle; textRole: "body"; font.pixelSize: 11; color: root.supportingColor; elide: Text.ElideRight }
         }
-        GlyphIcon { visible: root.marked; glyph: ""; size: 13; color: Theme.foregroundFor(root.effectiveSurface, Theme.primaryInk) }
-        GlyphIcon { visible: root.expandable; glyph: root.selected ? "" : ""; size: 10; color: Theme.foregroundFor(root.effectiveSurface, Theme.surfaceVariantText) }
+        GlyphIcon { visible: root.marked; glyph: Icons.check; size: 13; color: Theme.foregroundFor(root.effectiveSurface, Theme.primaryInk) }
+        GlyphIcon { visible: root.expandable; glyph: root.selected ? Icons.caretDown : Icons.caretRight; size: 10; color: Theme.foregroundFor(root.effectiveSurface, Theme.surfaceVariantText) }
     }
     HoverHandler { enabled: root.enabled; cursorShape: Qt.PointingHandCursor }
     ThemeTooltip { target: root; text: root.tooltip; hovered: root.hovered; suppressForOverlay: false; textFont: Theme.bodyFont }

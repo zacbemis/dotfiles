@@ -92,10 +92,10 @@ Scope {
 
     function appIcon(toplevel) {
         if (!toplevel) return "";
-        const appId = toplevel.wayland ? toplevel.wayland.appId
-            : (toplevel.lastIpcObject.class || "");
-        const entry = appId ? DesktopEntries.heuristicLookup(appId) : null;
-        return appId ? Quickshell.iconPath(entry && entry.icon ? entry.icon : appId, true) : "";
+        void UiState.desktopEntryCount;
+        void (toplevel.wayland ? toplevel.wayland.appId : "");
+        void toplevel.lastIpcObject;
+        return UiState.toplevelIcon(toplevel);
     }
 
     Variants {
@@ -186,9 +186,9 @@ Scope {
                             GlyphIcon {
                                 id: notificationGlyph
                                 anchors.verticalCenter: parent.verticalCenter
-                                glyph: root.notificationUi && root.notificationUi.dnd ? "󰂛" : ""
+                                glyph: root.notificationUi && root.notificationUi.dnd ? Icons.bellSlash : Icons.arch
                                 color: root.notificationUi && root.notificationUi.unreadCount > 0 ? Theme.barUnreadIconColor : Theme.barIconColor
-                                font: Theme.barIconFont
+                                font: root.notificationUi && root.notificationUi.dnd ? Theme.barIconFont : Theme.nerdIconFont
                             }
                             ThemeText {
                                 anchors.verticalCenter: parent.verticalCenter
@@ -298,17 +298,18 @@ Scope {
                                                     sourceSize.width: 15
                                                     sourceSize.height: 15
                                                     fillMode: Image.PreserveAspectFit
+                                                    asynchronous: true
                                                     visible: source !== ""
                                                 }
 
                                                 GlyphIcon {
                                                     anchors.centerIn: parent
-                                                    glyph: ""
+                                                    glyph: Icons.window
                                                     color: Theme.foregroundFor(workspaceButton.color,
                                                         workspaceButton.modelData.urgent ? Theme.errorText
                                                         : workspaceButton.modelData.focused ? Theme.activeText : Theme.surfaceVariantText)
                                                     font: Theme.barIconFont
-                                                    visible: toplevelImage.source === ""
+                                                    visible: toplevelImage.status !== Image.Ready
                                                 }
                                             }
                                         }
@@ -495,7 +496,7 @@ Scope {
                     BarPill {
                         id: quickSettingsPill
                         implicitWidth: quickSettingsGlyph.implicitWidth + 2 * Theme.barPadding
-                        GlyphIcon { id: quickSettingsGlyph; anchors.horizontalCenter: parent.horizontalCenter; y: (parent.height - height) / 2; glyph: "󰒓"; size: Theme.barImageSize; inkSize: Theme.barSettingsPaintSize; color: Theme.barIconColor }
+                        GlyphIcon { id: quickSettingsGlyph; anchors.horizontalCenter: parent.horizontalCenter; y: (parent.height - height) / 2; glyph: Icons.gear; size: Theme.barImageSize; inkSize: Theme.barSettingsPaintSize; color: Theme.barIconColor }
                         ThemeTooltip { target: quickSettingsPill; hovered: quickSettingsMouse.containsMouse; text: "Quick settings" }
                         MouseArea {
                             id: quickSettingsMouse

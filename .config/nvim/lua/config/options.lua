@@ -20,6 +20,7 @@ opt.cmdheight = 0 -- Native : and / input temporarily covers that bottom row.
 require("vim._core.ui2").enable({ msg = { targets = "msg" } })
 opt.showmode = false -- Lualine already displays the mode.
 opt.showcmdloc = "statusline" -- Pending normal-mode commands appear in the bar.
+opt.shortmess:append("I") -- Skip the startup intro screen; the explorer opens immediately.
 opt.scrolloff = 8
 opt.wrap = true
 opt.linebreak = true -- Wrap at word boundaries without changing the file.
@@ -52,6 +53,8 @@ local undo_dir = vim.fn.stdpath("state") .. "/undo"
 vim.fn.mkdir(undo_dir, "p")
 opt.undodir = undo_dir
 
--- For system clipboard integration, install a provider (e.g. wl-clipboard)
--- and uncomment this:
--- opt.clipboard = "unnamedplus"
+-- Sync with the system clipboard (wl-clipboard on Wayland); defer past startup
+-- so provider probing does not add startup latency.
+vim.schedule(function()
+  vim.opt.clipboard = "unnamedplus"
+end)

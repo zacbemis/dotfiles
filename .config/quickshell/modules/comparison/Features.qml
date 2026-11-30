@@ -62,14 +62,14 @@ Row {
         controlKey: "clock"
         interactive: false
         visible: root.showClock
-        glyph: ""
+        glyph: Icons.clock
         text: Qt.locale("en_US").toString(clock.date, "hh:mm AP")
         tooltip: Qt.formatDateTime(clock.date, "dddd, MMMM d, yyyy")
     }
     Action {
         anchors.verticalCenter: parent.verticalCenter
         controlKey: "controls"
-        glyph: "󰒓"
+        glyph: Icons.gear
         tooltip: "Quick settings"
         onClicked: ShellProfile.activate("controls")
     }
@@ -77,7 +77,7 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         controlKey: "notifications"
         iconColor: NotificationService.unreadCount > 0 ? Style.unreadIcon : Style.icon
-        glyph: NotificationService.dnd ? "󰂛" : "󰂚"
+        glyph: NotificationService.dnd ? Icons.bellSlash : Icons.bell
         text: NotificationService.unreadCount ? String(NotificationService.unreadCount) : ""
         foreground: NotificationService.dnd ? Theme.error : Style.accent
         tooltip: "Notifications"

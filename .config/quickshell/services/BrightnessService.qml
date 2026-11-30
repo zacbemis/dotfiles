@@ -17,24 +17,42 @@ Singleton {
     readonly property string automationPath: Quickshell.env("QUICKSHELL_BRIGHTNESS_AUTOMATION")
         || (Quickshell.env("XDG_RUNTIME_DIR") ? Quickshell.env("XDG_RUNTIME_DIR") + "/quickshell-desktop/brightness-automation.json" : "")
     property string consumedAutomation: ""
+    property int lastRaw: -1
+    property bool markerPending: false
+    property int discoveryAttempts: 0
     signal osdRequested(int value)
 
     function automaticSample(current): bool {
         if (!automationPath) return false;
         automationFile.reload();
+        const rawText = automationFile.text();
+        if (!rawText) {
+            markerPending = false;
+            return false;
+        }
         try {
-            const marker = JSON.parse(automationFile.text());
+            const marker = JSON.parse(rawText);
             const remaining = marker.expires - Date.now();
             if (marker.version !== 1 || marker.device !== device || !Number.isFinite(remaining)
                     || remaining <= 0 || remaining > 10000 || typeof marker.token !== "string" || !marker.token
-                    || !Number.isFinite(marker.raw)) return false;
-            if (marker.phase === "pending") return marker.raw === current;
+                    || !Number.isFinite(marker.raw)) {
+                markerPending = false;
+                return false;
+            }
+            if (marker.phase === "pending") {
+                markerPending = true;
+                return marker.raw === current;
+            }
+            markerPending = false;
             if (marker.phase !== "complete" || marker.token === consumedAutomation) return false;
             // Consume on any valid poll, including unchanged values. A later
             // manual adjustment back to the restore value must still show OSD.
             consumedAutomation = marker.token;
             return marker.raw === current;
-        } catch (error) { return false; }
+        } catch (error) {
+            markerPending = false;
+            return false;
+        }
     }
     function acceptValue(text): void {
         const value = text.trim();
@@ -42,11 +60,15 @@ Singleton {
         const hadValue = available;
         available = value !== "" && Number.isFinite(current) && current >= 0 && maximum > 0;
         if (available) {
-            const automatic = automaticSample(current);
+            const rawChanged = current !== lastRaw;
+            lastRaw = current;
             const next = Math.max(0, Math.min(100, Math.floor(current * 100 / maximum)));
             const changed = percent !== next;
             percent = next;
-            if (hadValue && changed && !automatic) osdRequested(next);
+            if (rawChanged || markerPending) {
+                const automatic = automaticSample(current);
+                if (hadValue && changed && !automatic) osdRequested(next);
+            }
         }
     }
     FileView {
@@ -65,6 +87,7 @@ Singleton {
         running: true
         stdout: StdioCollector {
             onStreamFinished: {
+                root.discoveryAttempts++;
                 const fields = text.trim().split(",");
                 if (fields[1] === "backlight" && /^[\w.-]+$/.test(fields[0]) && Number(fields[4]) > 0) {
                     root.maximum = Number(fields[4]);
@@ -96,7 +119,7 @@ Singleton {
     }
     Timer {
         interval: 30000
-        running: !root.available
+        running: root.device === "" && root.discoveryAttempts < 3
         repeat: true
         onTriggered: if (!discovery.running) discovery.running = true
     }

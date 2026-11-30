@@ -5,11 +5,9 @@ Reviewed preferences and integration sources, not accounts or application backup
 
 ## Features
 
-- Herdr configuration, keybindings, wallpaper colors and agent hooks.
-- Claude Code, Pi, Codex, Cursor, Copilot, OpenCode and Antigravity preferences.
-- VS Code/Cursor settings, keybindings, snippets and extension lists.
-- GitHub CLI and htop preferences.
-- Allowlisted snapshots for tools that mix preferences with private state.
+- Alacritty and Fish configuration.
+- Herdr configuration, keybindings and wallpaper color syncing.
+- Pi instructions, settings, skills and local extensions (`explore`, `harness-tuning`, `lsp-diagnostics`, `remote-thread`, `herdr-agent-state`).
 - Relative, Stow-compatible links with private backups of replaced files.
 - Credential guards; auth, sessions, trust, caches and downloaded packages stay local.
 
@@ -25,29 +23,13 @@ python3 scripts/tool-settings.py link
 Backups go under `${XDG_STATE_HOME:-~/.local/state}/dotfiles-tool-settings/`.
 Install applications and sign in separately.
 
-For selective deployment on a development server, pass managed paths explicitly:
+For selective deployment, pass managed paths explicitly:
 
 ```bash
-python3 scripts/tool-settings.py link --only .zshenv .zshrc .p10k.zsh .bashrc .bash_profile .config/herdr/config.toml
+python3 scripts/tool-settings.py link --only .config/fish/config.fish .config/herdr/config.toml
 ```
 
-Repeat with the other terminal/agent files needed on that host. This leaves desktop
-settings and server-specific agent instructions untouched. Neovim is separate from
-the manifest; an existing `~/.config/nvim` link to this repo stays current automatically.
-Zsh respects `NVM_DIR`, otherwise checks the XDG/Arch location then `~/.nvm`, and
-preserves SSH-forwarded agents. Bash login retains the host's `~/.profile` SDK setup.
-
-Filtered preferences are captured/restored explicitly, never by the desktop installer:
-
-```bash
-python3 scripts/tool-settings.py capture-preferences
-# Review snapshots before restoring:
-python3 scripts/tool-settings.py apply-preferences
-```
-
-Restores preserve unrelated JSON state and leave existing Codex TOML untouched.
-**The captured Cursor CLI preferences disable sandboxing and use unrestricted approvals.**
-Review before applying; credentials and trust decisions are not exported.
+Neovim is separate from the manifest; an existing `~/.config/nvim` link to this repo stays current automatically.
 
 ## Pi thread handoffs
 
@@ -68,10 +50,3 @@ A handoff can attach one requested artifact inside the sender's workspace, up to
 - Herdr shortcut helper (Rust/Cargo 1.89+):
   `cargo install --path tools/herdr-control --locked --root "$HOME/.local" --force`.
   Required for Alt+N and Alt+Shift+H/J/K/L; see [behavior and tests](../tools/herdr-control/README.md).
-- OpenCode plugin: `npm install --prefix ~/.config/opencode`.
-- Claude plugin: `claude plugin install clangd-lsp@claude-plugins-official`.
-- Editor extensions: `xargs -r -n 1 code --install-extension < tool-settings/vscode-extensions.txt`
-  (use `cursor` and `cursor-extensions.txt` for Cursor).
-
-These commands download third-party code. Herdr hooks are source snapshots;
-upgrade integrations separately and review the resulting changes.

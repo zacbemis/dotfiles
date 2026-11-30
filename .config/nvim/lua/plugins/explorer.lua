@@ -13,20 +13,13 @@ return {
         local api = require("nvim-tree.api")
         api.map.on_attach.default(bufnr)
         -- Let the global Ctrl-k window/tab-bar mapping work in the tree too.
-        vim.keymap.del("n", "<C-k>", { buffer = bufnr })
+        pcall(vim.keymap.del, "n", "<C-k>", { buffer = bufnr })
         local function opts(desc)
           return { buffer = bufnr, desc = desc, silent = true, nowait = true }
         end
 
         local function open_file(node)
-          -- replace_tree_buffer abandons the tree window without saving its
-          -- cursor. Capture the selected path before opening the file.
-          require("config.explorer_state").remember()
-          if #vim.api.nvim_tabpage_list_wins(0) == 1 then
-            api.node.open.replace_tree_buffer(node)
-          else
-            api.node.open.edit(node)
-          end
+          require("config.explorer").open_file(node)
         end
 
         local previous_roots = {}

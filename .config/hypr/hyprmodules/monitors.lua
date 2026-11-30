@@ -3,8 +3,15 @@
 ----------------
 
 hl.monitor({
-    output = "",
+    output = "eDP-1",
     mode = "2880x1800@60",
+    position = "auto",
+    scale = "auto",
+})
+
+hl.monitor({
+    output = "",
+    mode = "preferred",
     position = "auto",
     scale = "auto",
 })

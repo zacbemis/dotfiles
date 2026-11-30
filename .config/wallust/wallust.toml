@@ -1,0 +1,22 @@
+# Wallust dynamic color generation from the active wallpaper.
+# Templates render directly to each consumer's generated color file.
+
+backend = "resized"
+color_space = "lch"
+palette = "dark16"
+fallback_generator = "complementary"
+check_contrast = true
+saturation = 35
+
+[templates]
+hyprland = { template = 'colors-hyprland.conf', target = '~/.config/hypr/colors/colors.conf' }
+alacritty = { template = 'colors-alacritty.toml', target = '~/.config/alacritty/colors.toml' }
+herdr = { template = 'colors-herdr.conf', target = '~/.config/herdr/colors.conf' }
+quickshell = { template = 'colors-quickshell.css', target = '~/.config/quickshell/colors.css' }
+nvim = { template = 'colors-nvim.lua', target = '~/.config/nvim/lua/colors/wallust-colors.lua' }
+
+[hooks]
+# Lua's io.open() color bridge does not register a Hyprland file watch.
+hyprland = 'hyprctl reload >/dev/null 2>&1 || true'
+nvim = 'pkill -USR1 nvim >/dev/null 2>&1 || true'
+herdr = '[ -x "$HOME/.config/herdr/reload-colors.sh" ] && "$HOME/.config/herdr/reload-colors.sh" >/dev/null 2>&1 || true'

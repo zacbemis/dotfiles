@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import qs.services
 import "ColorMath.js" as Colors
@@ -10,17 +11,26 @@ Singleton {
     id: root
 
     // One text face throughout Quickshell: bold headings/bars, regular UI.
-    // Icon glyphs remain separate; terminal monospace choices do not leak in.
+    // Icon glyphs use Phosphor (with Symbols Nerd Font for distro symbols);
+    // terminal monospace stays isolated from UI labels.
     readonly property string fontFamily: "SF Pro Display"
     readonly property string bodyFontFamily: fontFamily
     readonly property string titleFontFamily: fontFamily
     readonly property string displayFontFamily: titleFontFamily
     readonly property string barFontFamily: displayFontFamily
-    readonly property string iconFontFamily: "Symbols Nerd Font"
+    FontLoader {
+        id: phosphorBoldFont
+        source: "file:///usr/share/fonts/TTF/Phosphor-Bold.ttf"
+    }
+    readonly property string iconFontFamily: phosphorBoldFont.status === FontLoader.Ready
+        ? phosphorBoldFont.font.family : "Phosphor"
+    readonly property string nerdIconFontFamily: "Symbols Nerd Font"
+    readonly property string monoFontFamily: "UbuntuMono Nerd Font"
     // Qt.font() ignores the unsupported `families` key without warning.
-    // Use a real family, and render Nerd Font glyphs separately from text.
+    // Use real families and render icon glyphs separately from text.
     readonly property font barFont: Qt.font({family: barFontFamily, pixelSize: 15, weight: Font.Bold, hintingPreference: Font.PreferVerticalHinting})
-    readonly property font barIconFont: Qt.font({family: "JetBrainsMono Nerd Font Propo", pixelSize: 15, weight: Font.Bold, hintingPreference: Font.PreferVerticalHinting})
+    readonly property font barIconFont: Qt.font({family: iconFontFamily, pixelSize: 15, weight: Font.Normal, hintingPreference: Font.PreferVerticalHinting})
+    readonly property font nerdIconFont: Qt.font({family: nerdIconFontFamily, pixelSize: 15, weight: Font.Normal, hintingPreference: Font.PreferVerticalHinting})
     readonly property font titleFont: Qt.font({family: titleFontFamily, pixelSize: 18, weight: Font.Bold, hintingPreference: Font.PreferVerticalHinting})
     readonly property font displayFont: Qt.font({family: displayFontFamily, pixelSize: 14, weight: Font.Normal, hintingPreference: Font.PreferVerticalHinting})
     readonly property font labelFont: Qt.font({family: displayFontFamily, pixelSize: 14, weight: Font.Normal, hintingPreference: Font.PreferVerticalHinting})
@@ -64,7 +74,7 @@ Singleton {
         bar: fontDetails(barProbe), ui: fontDetails(uiProbe), body: fontDetails(bodyProbe),
         menu: fontDetails(menuProbe),
         title: fontDetails(titleProbe), display: fontDetails(displayProbe), label: fontDetails(labelProbe),
-        tooltip: fontDetails(tooltipProbe), barIcon: fontDetails(iconProbe)
+        tooltip: fontDetails(tooltipProbe), barIcon: fontDetails(iconProbe), nerdIcon: fontDetails(nerdIconProbe)
     })
     function fontDetails(probe) {
         return {family: probe.fontInfo.family, style: probe.fontInfo.styleName,
@@ -93,9 +103,10 @@ Singleton {
     Text { id: menuProbe; text: "Available networks"; font: root.menuFont }
     Text { id: labelProbe; text: "Volume Apply Wallpapers"; font: root.labelFont }
     Text { id: tooltipProbe; text: "Scroll to adjust"; font: root.tooltipFont }
-    Text { id: iconProbe; text: "󰕾"; font: root.barIconFont }
+    Text { id: iconProbe; text: Icons.speakerHigh; font: root.barIconFont }
+    Text { id: nerdIconProbe; text: Icons.arch; font: root.nerdIconFont }
 
-    // Canonical Pywal/Matugen output, watched read-only.
+    // Canonical Wallust output, watched read-only with event-driven reload.
     readonly property string palettePath: Quickshell.env("QUICKSHELL_PALETTE")
         || (Quickshell.env("HOME") || "") + "/.config/quickshell/colors.css"
     property var palette: ({})
@@ -122,9 +133,14 @@ Singleton {
         onFileChanged: reload()
         onLoaded: root.acceptPalette(text())
     }
-    // File watchers can lose atomic replacements or a recreated symlink. Reopen
-    // the configured path as a recovery fallback; this also discovers new files.
-    Timer { interval: 2000; running: true; repeat: true; onTriggered: paletteFile.reload() }
+    // Wallust's Hyprland hook emits configreloaded after writing templates,
+    // recovering cleanly from atomic file replacements without a polling timer.
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (event.name === "configreloaded") paletteFile.reload();
+        }
+    }
     Component.onCompleted: acceptPalette(paletteFile.text())
 
     function fileUrl(path): string {
@@ -177,9 +193,9 @@ Singleton {
 
     // Many Pywal palettes give every raised surface the same bright color.
     // Re-tone those wallpaper seeds into a restrained, ordered surface ladder.
-    readonly property color panelSurface: tonalSurface(cssColor("surface_container_low", primary), 1.12)
-    readonly property color surfaceContainer: tonalSurface(cssColor("surface_container", primary), 1.32)
-    readonly property color surfaceContainerHigh: tonalSurface(cssColor("surface_container_high", primary), 1.58)
+    readonly property color panelSurface: tonalSurface(cssColor("surface_container_low", primary), 1.16)
+    readonly property color surfaceContainer: tonalSurface(cssColor("surface_container", primary), 1.38)
+    readonly property color surfaceContainerHigh: tonalSurface(cssColor("surface_container_high", primary), 1.66)
     readonly property var textSurfaces: [background, panelSurface, surfaceContainer, surfaceContainerHigh, backgroundAlpha]
     readonly property color sourceSurfaceText: cssColor("on_surface", "#f1f3f4")
     readonly property color sourceVariantText: cssColor("on_surface_variant", sourceSurfaceText)
@@ -206,9 +222,9 @@ Singleton {
     readonly property color barIconSeed: mix(primary, "#ffffff", 0.85)
     readonly property color barIconColor: readableOn(barIconSeed, textSurfaces.concat([barHoverBackground]), 4.5)
     readonly property color barUnreadIconColor: readableOn(primary, textSurfaces.concat([barHoverBackground]), 4.5)
-    readonly property color pickerSelectedBackground: readableOn(primary, [background, panelSurface], 3)
+    readonly property color pickerSelectedBackground: readableOn(primary, [background, panelSurface], 3.5)
     readonly property color pickerSelectedText: foregroundFor(pickerSelectedBackground, cssColor("on_primary", background))
-    readonly property color activeBackground: readableOn(secondary, [background, panelSurface, surfaceContainer], 3)
+    readonly property color activeBackground: readableOn(secondary, [background, panelSurface, surfaceContainer], 3.5)
     readonly property color activeText: foregroundFor(activeBackground, cssColor("on_secondary", background))
     readonly property color controlBackground: surfaceContainer
     readonly property color controlText: surfaceText

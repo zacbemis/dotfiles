@@ -127,6 +127,30 @@ class HerdrColorsTests(unittest.TestCase):
                 self.sync()
             self.assertEqual(self.config.read_text(), text)
 
+    def test_alacritty_toml_palette(self):
+        alacritty = self.root / "colors.toml"
+        alacritty.write_text(
+            '[colors.primary]\nbackground = "#1F1F20"\nforeground = "#E3D9F2"\n'
+            '[colors.selection]\nbackground = "#7A9CEE"\n'
+            '[colors.normal]\nblue = "#7A9CEE"\n'
+        )
+        self.assertTrue(COLORS.sync_colors(self.config, alacritty))
+        custom = tomllib.loads(self.config.read_text())["theme"]["custom"]
+        rgb = self.assert_readable_selection(custom, (0x1F, 0x1F, 0x20), (0xE3, 0xD9, 0xF2))
+        self.assertGreater(rgb[2], rgb[0])  # Retain the blue accent.
+
+    def test_default_palette_prefers_herdr_then_alacritty(self):
+        cfg = self.root / "xdg"
+        alacritty = cfg / "alacritty/colors.toml"
+        herdr = cfg / "herdr/colors.conf"
+        self.assertEqual(COLORS.default_palette_path(cfg), herdr)
+        alacritty.parent.mkdir(parents=True)
+        alacritty.write_text('[colors.primary]\nbackground = "#000000"\n')
+        self.assertEqual(COLORS.default_palette_path(cfg), alacritty)
+        herdr.parent.mkdir(parents=True)
+        herdr.write_text("background #000000\n")
+        self.assertEqual(COLORS.default_palette_path(cfg), herdr)
+
 
 if __name__ == "__main__":
     unittest.main()

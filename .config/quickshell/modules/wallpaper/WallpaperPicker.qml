@@ -31,7 +31,13 @@ Scope {
             if (UiState.active === "wallpaper") { WallpaperData.query = ""; WallpaperData.rescan(); }
         }
     }
-    Loader { id: view; sourceComponent: FeatureSettings.wallpaper === "gallery" ? gallery : FeatureSettings.wallpaper === "carousel" ? carousel : list }
+    Loader {
+        id: view
+        active: UiState.active === "wallpaper"
+            || Boolean(UiState.navigationHost && UiState.navigationHost.visible
+                && UiState.navigationHost.page && UiState.navigationHost.page.route === "wallpaper")
+        sourceComponent: FeatureSettings.wallpaper === "gallery" ? gallery : FeatureSettings.wallpaper === "carousel" ? carousel : list
+    }
     Component { id: list; ListPicker {} }
     Component { id: gallery; GalleryPicker {} }
     Component { id: carousel; CarouselPicker {} }

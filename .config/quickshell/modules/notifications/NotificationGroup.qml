@@ -48,7 +48,7 @@ Item {
             Layout.fillWidth: true
             spacing: 6
             ThemeButton {
-                text: root.collapsed ? "" : ""
+                text: root.collapsed ? Icons.caretRight : Icons.caretDown
                 iconOnly: true
                 tooltip: root.collapsed ? "Expand group" : "Collapse group"
                 onClicked: root.toggleRequested()
@@ -68,7 +68,7 @@ Item {
                 font.pixelSize: 11
             }
             ThemeButton {
-                text: "󰆴"
+                text: Icons.trash
                 iconOnly: true
                 opacity: groupHover.hovered || root.activeFocus || activeFocus ? 1 : 0
                 enabled: opacity > 0

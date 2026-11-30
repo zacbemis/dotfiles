@@ -85,7 +85,7 @@ PickerWindow {
                     GlyphIcon {
                         anchors.centerIn: parent
                         size: Theme.launcherIconSize
-                        glyph: "󰀻"
+                        glyph: Icons.apps
                         font.family: Theme.iconFontFamily
                         color: picker.mm ? row.foreground : row.selected ? Theme.pickerSelectedText : Theme.primaryInk
                         visible: icon.status !== Image.Ready && row.modelData.kind !== "emoji"

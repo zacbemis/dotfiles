@@ -96,7 +96,7 @@ Scope {
                             }
                             ThemeText {
                                 anchors.centerIn: parent
-                                text: thumbnail.status === Image.Error ? "" : "…"
+                                text: thumbnail.status === Image.Error ? Icons.image : "…"
                                 textRole: thumbnail.status === Image.Error ? "icon" : "body"
                                 color: Theme.surfaceVariantText
                                 visible: thumbnail.status !== Image.Ready
@@ -111,7 +111,7 @@ Scope {
                             elide: Text.ElideMiddle
                         }
                         GlyphIcon {
-                            glyph: ""
+                            glyph: Icons.check
                             visible: wallpaperRow.modelData.current
                             color: wallpaperRow.selected || mouse.containsMouse ? Theme.pickerSelectedText : Theme.primaryInk
                         }

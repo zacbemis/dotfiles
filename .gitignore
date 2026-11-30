@@ -1,12 +1,11 @@
-# Runtime-generated color files (created by pywal / matugen)
+# Runtime-generated color files (created by wallust)
 .config/*/colors/
 # Neovim's colors/ contains source themes; generated palettes live in lua/colors/.
 !.config/nvim/colors/
 .config/quickshell/colors.css
-.config/kitty/colors.conf
+.config/alacritty/colors.toml
+.config/herdr/colors.conf
 .config/nvim/lua/colors/
-.config/gtk-3.0/colors.css
-.config/gtk-4.0/colors.css
 
 # Dynamic wallpaper symlink
 .config/hypr/current_wallpaper
@@ -22,33 +21,7 @@
 .gnupg/
 .netrc
 .npmrc
-.bash_history
-.zsh_history
-.claude.json
-.claude/*
-!.claude/settings.json
-!.claude/CLAUDE.md
-!.claude/hooks/
-.claude/hooks/*
-!.claude/hooks/herdr-agent-state.sh
-
-.codex/*
-!.codex/hooks.json
-!.codex/herdr-agent-state.sh
-.cursor/*
-!.cursor/hooks.json
-!.cursor/herdr-agent-state.sh
-.copilot/*
-!.copilot/settings.json
-!.copilot/hooks/
-.copilot/hooks/*
-!.copilot/hooks/herdr-agent-state.sh
-.gemini/
-.vscode/
-.config/cursor/
 .config/pi/
-.config/nvm/
-.config/github-copilot/
 
 .pi/*
 !.pi/agent/
@@ -108,32 +81,6 @@
 !.config/herdr/config.toml
 !.config/herdr/reload-colors.sh
 !.config/herdr/sync-colors.py
-.config/gh/*
-!.config/gh/config.yml
-.config/htop/*
-!.config/htop/htoprc
-
-.config/opencode/*
-!.config/opencode/opencode.jsonc
-!.config/opencode/tui.jsonc
-!.config/opencode/package.json
-!.config/opencode/herdr-tui-session.js
-!.config/opencode/plugins/
-.config/opencode/plugins/*
-!.config/opencode/plugins/herdr-agent-state.js
-
-.config/Code/*
-!.config/Code/User/
-.config/Code/User/*
-!.config/Code/User/settings.json
-!.config/Code/User/keybindings.json
-!.config/Code/User/snippets/
-.config/Cursor/*
-!.config/Cursor/User/
-.config/Cursor/User/*
-!.config/Cursor/User/settings.json
-!.config/Cursor/User/keybindings.json
-!.config/Cursor/User/snippets/
 
 # Antigravity-injected workspace skills directory
 /skills/

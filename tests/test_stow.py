@@ -29,7 +29,8 @@ class StowDeployment(unittest.TestCase):
                 ".config/demo/config.lua", ".config/demo/helper.py",
                 ".config/demo/__pycache__/helper.cpython-314.pyc",
                 ".config/demo/loose.pyc", ".config/demo/loose.pyo",
-                "tests/test_demo.py", "scripts/setup-agent-dev-server.sh", "tool-settings/manifest.json",
+                "tests/test_demo.py", "scripts/tool-settings.py", "system/etc/ly/config.ini",
+                "tools/herdr-control/Cargo.toml", "tool-settings/manifest.json",
                 ".agents/skills/local/STATE.md", ".gemini/config/auth.json",
                 "README.md", "skills/system/example/SKILL.md",
             ):
@@ -43,7 +44,7 @@ class StowDeployment(unittest.TestCase):
                     self.assertTrue((home / relative).is_symlink())
                     self.assertEqual((home / relative).resolve(), package / relative)
             for relative in (".config/demo/__pycache__", ".config/demo/loose.pyc", ".config/demo/loose.pyo",
-                             "tests", "scripts", "tool-settings", ".agents", ".gemini", "skills", "README.md", ".stow-local-ignore"):
+                             "tests", "scripts", "system", "tools", "tool-settings", ".agents", ".gemini", "skills", "README.md", ".stow-local-ignore"):
                 with self.subTest(ignored=relative):
                     self.assertFalse((home / relative).exists())
                     self.assertFalse((home / relative).is_symlink())
@@ -57,18 +58,21 @@ class StowDeployment(unittest.TestCase):
             home.mkdir()
             names = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
             for name in filter(None, names):
+                source = ROOT / name
+                if not source.exists():
+                    continue
                 target = package / name
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(ROOT / name, target)
-            private = home / ".claude/.credentials.json"
-            private.parent.mkdir()
+                shutil.copy2(source, target)
+            private = home / ".pi/agent/auth.json"
+            private.parent.mkdir(parents=True)
             private.write_text("local-only")
             command = ["stow", "--no-folding", "--dir", str(package), "--target", str(home)]
             env = dict(os.environ, HOME=str(home))
             subprocess.run([*command, "."], env=env, check=True, capture_output=True, text=True)
-            for name in (".gitconfig", ".clang-format", ".config/hypr/hyprland.lua", ".config/hypr/scripts/display-power.sh",
+            for name in (".clang-format", ".config/hypr/hyprland.lua", ".config/hypr/scripts/display-power.sh",
                          ".config/quickshell/shell.qml", ".config/nvim/init.lua", ".pi/agent/settings.json",
-                         ".pi/agent/skills/agent-dev-server/SKILL.md", ".claude/settings.json"):
+                         ".pi/agent/skills/agent-dev-server/SKILL.md"):
                 with self.subTest(path=name):
                     self.assertTrue((home / name).is_symlink())
                     self.assertEqual((home / name).resolve(), package / name)
@@ -80,13 +84,13 @@ class StowDeployment(unittest.TestCase):
             self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
             self.assertNotIn("LINK:", second.stdout + second.stderr)
             subprocess.run([*command, "--restow", "."], env=env, check=True, capture_output=True, text=True)
-            self.assertTrue((home / ".claude/settings.json").is_symlink())
+            self.assertTrue((home / ".pi/agent/settings.json").is_symlink())
             self.assertEqual(private.read_text(), "local-only")
             subprocess.run([*command, "--delete", "."], env=env, check=True, capture_output=True, text=True)
-            self.assertFalse((home / ".claude/settings.json").is_symlink())
+            self.assertFalse((home / ".pi/agent/settings.json").is_symlink())
             self.assertEqual(private.read_text(), "local-only")
             subprocess.run([*command, "."], env=env, check=True, capture_output=True, text=True)
-            self.assertTrue((home / ".claude/settings.json").is_symlink())
+            self.assertTrue((home / ".pi/agent/settings.json").is_symlink())
             self.assertEqual(private.read_text(), "local-only")
 
     def test_installer_does_not_silently_adopt_local_files_into_git(self):

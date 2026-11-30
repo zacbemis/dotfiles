@@ -15,10 +15,10 @@ DOTFILES_DIR="$(cd "$(dirname "$0")" && pwd)"
 if [[ $# -eq 1 && ( "$1" == --help || "$1" == -h ) ]]; then
     printf '%s\n' \
         'Usage: ./install.sh' \
-        'Install the Arch desktop packages and restore tracked dotfiles.' \
+        'Install the CachyOS / Arch desktop packages and restore tracked dotfiles.' \
         'Run as your normal user with sudo access and an internet connection.' \
-        'Reviewed shell/tool conflicts are backed up; other Stow conflicts stop the install.' \
-        'Developer tool CLIs and authentication are installed separately.'
+        'Reviewed tool conflicts are backed up; other Stow conflicts stop the install.' \
+        'Developer tool logins and Pi package installs are handled separately.'
     exit 0
 fi
 if [[ $# -gt 0 ]]; then
@@ -36,31 +36,44 @@ if [[ -z "${HOME:-}" || ! -d "$HOME" ]]; then
     exit 1
 fi
 if ! command -v pacman &>/dev/null || ! command -v sudo &>/dev/null; then
-    error "This installer requires Arch Linux (pacman) and sudo access."
+    error "This installer requires CachyOS / Arch Linux (pacman) and sudo access."
     exit 1
 fi
 
-# ── yay ──────────────────────────────────────────────────────────────
-if ! command -v yay &>/dev/null; then
-    info "Installing yay (AUR helper)..."
+# ── AUR helper (paru on CachyOS, fallback to yay or AUR bootstrap) ───
+AUR_HELPER=""
+if command -v paru &>/dev/null; then
+    AUR_HELPER="paru"
+elif command -v yay &>/dev/null; then
+    AUR_HELPER="yay"
+elif pacman -Si paru &>/dev/null; then
+    info "Installing paru from repository..."
+    sudo pacman -S --needed --noconfirm paru
+    AUR_HELPER="paru"
+else
+    info "Bootstrapping paru-bin (AUR helper)..."
     sudo pacman -S --needed --noconfirm base-devel git
     tmpdir="$(mktemp -d)"
     trap 'rm -rf -- "$tmpdir"' EXIT
-    git clone https://aur.archlinux.org/yay-bin.git "$tmpdir/yay-bin"
-    (cd "$tmpdir/yay-bin" && makepkg -si --noconfirm)
+    git clone https://aur.archlinux.org/paru-bin.git "$tmpdir/paru-bin"
+    (cd "$tmpdir/paru-bin" && makepkg -si --noconfirm)
     rm -rf -- "$tmpdir"
     trap - EXIT
+    AUR_HELPER="paru"
 fi
 
-# ── official repo packages ───────────────────────────────────────────
+# ── official / CachyOS repo packages ─────────────────────────────────
 OFFICIAL=(
-    # AUR build prerequisites, including when yay was already installed
+    # AUR build prerequisites
     base-devel
 
-    # compositor & tools
+    # compositor & desktop session
     hyprland
     hyprlock
     hypridle
+    hyprsunset
+    hyprpolkitagent
+    ly
     xdg-desktop-portal-hyprland
     xdg-desktop-portal-gtk # fallback file chooser/settings portal
 
@@ -74,31 +87,27 @@ OFFICIAL=(
     xdg-utils
     pacman-contrib
 
-    # terminal, shell & Git authentication helper
+    # terminal, shell & CLI tools
     curl
     git
-    github-cli
     openssh
-    gcr-4
-    gnome-keyring
-    seahorse
-    kitty
-    zsh
+    alacritty
+    fish
+    ripgrep
     fzf
     bat
     jq
-    direnv
+    btop
+    fastfetch
     stow
 
-    # file manager
-    thunar
-
-    # editor
+    # editor & dev runtimes
     neovim
+    fnm
+    rustup
 
-    # wallpaper & colors
+    # wallpaper
     awww
-    imagemagick
 
     # wayland clipboard & screenshot
     wl-clipboard
@@ -108,8 +117,10 @@ OFFICIAL=(
     # audio
     pipewire
     pipewire-pulse
+    pipewire-alsa
     wireplumber
     libpulse # pactl: Bluetooth card profiles absent from Quickshell's native API
+    pavucontrol
 
     # brightness & media
     brightnessctl
@@ -124,74 +135,28 @@ OFFICIAL=(
     bluez-utils
     blueman
 
-    # night light
-    wlsunset
-
-    # theming
-    nwg-look
-    papirus-icon-theme
-
-    # node version manager
-    nvm
-
-    # flatpak (for the Quickshell update widget)
-    flatpak
-
     # fonts
-    ttf-jetbrains-mono-nerd
     ttf-ubuntu-mono-nerd
     ttf-nerd-fonts-symbols
+    ttf-nerd-fonts-symbols-mono
 )
 
-# ── AUR packages ─────────────────────────────────────────────────────
+# ── CachyOS repo / AUR packages ──────────────────────────────────────
 AUR=(
-    helium-browser-bin # Super+B and the default HTML/HTTP handlers
-    python-pywal16
-    matugen
+    helium-browser-bin # Super+B browser (prebuilt in CachyOS repo, AUR on vanilla Arch)
     bibata-cursor-theme
-    adw-gtk-theme
-    apple-fonts
+    wallust
+    herdr-bin
+    mactahoe-icon-theme
+    ttf-phosphor-icons
     ttf-ubuntu-sans
 )
 
-info "Installing official packages..."
-yay -S --needed --noconfirm "${OFFICIAL[@]}"
+info "Installing official packages via $AUR_HELPER..."
+"$AUR_HELPER" -S --needed --noconfirm "${OFFICIAL[@]}"
 
-info "Installing AUR packages..."
-yay -S --needed --noconfirm "${AUR[@]}"
-
-# ── oh-my-zsh ────────────────────────────────────────────────────────
-if [[ ! -d "$HOME/.oh-my-zsh" ]]; then
-    info "Installing Oh My Zsh..."
-    omz_installer="$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
-    ZSH="$HOME/.oh-my-zsh" RUNZSH=no CHSH=no KEEP_ZSHRC=yes \
-        sh -c "$omz_installer"
-fi
-
-# ── powerlevel10k ────────────────────────────────────────────────────
-P10K_DIR="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/themes/powerlevel10k"
-if [[ ! -d "$P10K_DIR" ]]; then
-    info "Installing Powerlevel10k..."
-    git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$P10K_DIR"
-fi
-
-# ── zsh plugins ──────────────────────────────────────────────────────
-ZSH_PLUGIN_DIR="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins"
-mkdir -p "$ZSH_PLUGIN_DIR"
-for plugin in zsh-autosuggestions zsh-syntax-highlighting; do
-    if [[ ! -d "$ZSH_PLUGIN_DIR/$plugin" ]]; then
-        info "Installing $plugin..."
-        git clone --depth=1 "https://github.com/zsh-users/$plugin.git" "$ZSH_PLUGIN_DIR/$plugin"
-    fi
-done
-
-# ── nvm ──────────────────────────────────────────────────────────────
-# Arch ships the implementation in /usr/share/nvm. Its initializer creates
-# the user-side nvm.sh/nvm-exec links expected by .zshenv and .zshrc.
-if [[ -r /usr/share/nvm/init-nvm.sh ]]; then
-    info "Preparing NVM loader links..."
-    NVM_DIR="$HOME/.config/nvm" bash -c 'source /usr/share/nvm/init-nvm.sh'
-fi
+info "Installing AUR / extra packages via $AUR_HELPER..."
+"$AUR_HELPER" -S --needed --noconfirm "${AUR[@]}"
 
 # ── stow ─────────────────────────────────────────────────────────────
 info "Stowing dotfiles..."
@@ -200,7 +165,8 @@ info "Stowing dotfiles..."
 mkdir -p "$HOME/.config/quickshell" \
          "$HOME/.config/hypr/colors" \
          "$HOME/.config/nvim/lua/colors" \
-         "$HOME/.config/kitty" \
+         "$HOME/.config/alacritty" \
+         "$HOME/.config/herdr" \
          "$HOME/.config/gtk-3.0" \
          "$HOME/.config/gtk-4.0"
 
@@ -218,7 +184,6 @@ if [[ ! -s "$palette" && ! -s "$generator_state" ]]; then
 fi
 
 cd "$DOTFILES_DIR"
-# Arch skeleton files and Oh My Zsh's generated .zshrc are expected conflicts.
 # Restore only the reviewed manifest, with private backups; never adopt into Git.
 python3 "$DOTFILES_DIR/scripts/tool-settings.py" link
 if ! stow --no-folding --target="$HOME" .; then
@@ -228,14 +193,28 @@ if ! stow --no-folding --target="$HOME" .; then
     exit 1
 fi
 
-# GTK/portal settings also need the proportional UI / fixed-width editor split.
-# Fontconfig aliases (stowed above) cover other apps and Nerd glyph fallback.
+# ── herdr shortcut helper ────────────────────────────────────────────
+if [[ -d "$DOTFILES_DIR/tools/herdr-control" && ! -x "$HOME/.local/bin/herdr-control" ]]; then
+    if command -v cargo &>/dev/null && cargo --version &>/dev/null; then
+        info "Installing herdr-control shortcut helper..."
+        cargo install --path "$DOTFILES_DIR/tools/herdr-control" --locked --root "$HOME/.local"
+    else
+        warn "Skipping herdr-control build (no active Rust toolchain; run 'rustup default stable' then cargo install)."
+    fi
+fi
+
+# ── GTK / portal appearance ──────────────────────────────────────────
 if command -v gsettings &>/dev/null && \
         gsettings list-schemas | grep -x org.gnome.desktop.interface >/dev/null; then
-    info "Applying Ubuntu UI and monospace fonts..."
-    if ! { gsettings set org.gnome.desktop.interface font-name 'Ubuntu Sans 11' &&
+    info "Applying dark theme, MacTahoe icons, Bibata cursor, and Ubuntu fonts..."
+    if ! { gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' &&
+           gsettings set org.gnome.desktop.interface gtk-theme 'Adwaita' &&
+           gsettings set org.gnome.desktop.interface icon-theme 'MacTahoe-dark' &&
+           gsettings set org.gnome.desktop.interface cursor-theme 'Bibata-Modern-Classic' &&
+           gsettings set org.gnome.desktop.interface cursor-size 20 &&
+           gsettings set org.gnome.desktop.interface font-name 'Ubuntu Sans 11' &&
            gsettings set org.gnome.desktop.interface monospace-font-name 'UbuntuMono Nerd Font Mono 11'; }; then
-        warn "Could not apply GTK/portal font preferences; retry from a graphical user session."
+        warn "Could not apply GTK/portal preferences; retry from a graphical user session."
     fi
 fi
 
@@ -244,9 +223,9 @@ fi
 # rerunning the installer does not repeat chsh or depend on SHELL being set.
 login_entry="$(getent passwd "$(id -u)")"
 login_shell="${login_entry##*:}"
-if [[ "$login_shell" != */zsh ]]; then
-    info "Changing default shell to zsh..."
-    chsh -s "$(command -v zsh)"
+if [[ "$login_shell" != */fish ]]; then
+    info "Changing default shell to fish..."
+    chsh -s "$(command -v fish)"
     warn "Log out and back in for the shell change to take effect."
 fi
 
@@ -257,16 +236,30 @@ for service in NetworkManager bluetooth; do
     sudo systemctl enable --now "$service"
 done
 
-# ── desktop SSH authentication ───────────────────────────────────────
-"$DOTFILES_DIR/scripts/setup-ssh-keyring.sh"
+# ── display manager (ly) ─────────────────────────────────────────────
+if [[ -f "$DOTFILES_DIR/system/etc/ly/config.ini" ]]; then
+    info "Installing Ly configuration to /etc/ly/config.ini..."
+    sudo install -Dm644 "$DOTFILES_DIR/system/etc/ly/config.ini" /etc/ly/config.ini
+fi
+if [[ -f "$DOTFILES_DIR/system/etc/ly/startup.sh" ]]; then
+    info "Installing Ly VT palette startup script to /etc/ly/startup.sh..."
+    sudo install -Dm755 "$DOTFILES_DIR/system/etc/ly/startup.sh" /etc/ly/startup.sh
+fi
+info "Enabling Ly on tty1 (active on next reboot)..."
+sudo systemctl disable getty@tty1.service
+sudo systemctl enable ly@tty1.service
 
 # ── done ─────────────────────────────────────────────────────────────
 echo ""
 info "Done! Next steps:"
 echo "  1. Log out and log into a Hyprland session"
-echo "  2. Set a wallpaper:  ~/.config/hypr/scripts/set-wallpaper.sh ~/Pictures/wallpapers/something.png"
+echo "  2. Set a wallpaper:  ~/.config/hypr/scripts/set-wallpaper.sh --random"
 echo "  3. Edit monitor config if needed:  ~/.config/hypr/hyprmodules/monitors.lua"
 echo "  4. Start the desktop UI: ~/.config/quickshell/desktop.sh start"
 echo "     Stop any other notification server first; Quickshell will not evict it."
+echo "  5. Optional dev setup:"
+echo "     - Node LTS: fnm install --lts && fnm default lts-latest"
+echo "     - Rust / herdr-control: rustup default stable && cargo install --path ~/dotfiles/tools/herdr-control --locked --root ~/.local --force"
+echo "     - Pi packages & auth: pi update --extensions && pi auth login"
 echo ""
 warn "The monitor is set to 2880x1800@60 — change this in monitors.lua for your display."

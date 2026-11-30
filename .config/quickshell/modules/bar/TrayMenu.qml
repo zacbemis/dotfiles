@@ -198,12 +198,13 @@ PanelWindow {
                                 sourceSize { width: 18; height: 18 }
                                 visible: menuRow.modelData.buttonType === QsMenuButtonType.None
                                 fillMode: Image.PreserveAspectFit
+                                asynchronous: true
                             }
                             GlyphIcon {
                                 anchors.centerIn: parent
                                 glyph: menuRow.modelData.buttonType === QsMenuButtonType.RadioButton
-                                    ? (menuRow.modelData.checkState === Qt.Checked ? "" : "")
-                                    : (menuRow.modelData.checkState === Qt.Checked ? "" : "")
+                                    ? (menuRow.modelData.checkState === Qt.Checked ? Icons.radioOn : Icons.circle)
+                                    : (menuRow.modelData.checkState === Qt.Checked ? Icons.checkSquare : Icons.square)
                                 visible: menuRow.modelData.buttonType !== QsMenuButtonType.None
                                 color: menuRow.highlighted ? Theme.menuHoverText : Theme.surfaceText
                                 font: Theme.iconFont
@@ -219,7 +220,7 @@ PanelWindow {
                             elide: Text.ElideRight
                         }
                         GlyphIcon {
-                            glyph: ""
+                            glyph: Icons.caretRight
                             size: 12
                             visible: menuRow.modelData.hasChildren
                             color: menuRow.highlighted ? Theme.menuHoverText : Theme.surfaceText

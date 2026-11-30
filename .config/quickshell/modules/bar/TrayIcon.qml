@@ -15,10 +15,11 @@ IconImage {
     implicitSize: Theme.barImageSize
     source: resolvedPath ? Theme.fileUrl(resolvedPath) : icon
 
-    // Qt selects a larger, padded Papirus variant at HiDPI, shrinking the ink
-    // inside the requested 15px canvas. GTK selects the 16px logical-size asset
-    // first, then renders it at monitor scale. Match that selection, not a 22px
-    // workaround which makes unpadded third-party tray icons oversized.
+    // Qt selects a larger, padded status variant at HiDPI, shrinking the ink
+    // inside the requested 15px canvas, and MacTahoe ranks apps/scalable ahead
+    // of status/16 for names like blueman-active/blueman-disabled. Resolve the
+    // active GTK theme's logical-size status/panel asset first, falling back to
+    // Quickshell's native icon provider.
     function resolve(): void { resolvedPath = ""; lookup.restart(); }
     onIconChanged: resolve()
     onImplicitSizeChanged: resolve()

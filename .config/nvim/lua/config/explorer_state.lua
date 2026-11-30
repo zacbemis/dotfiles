@@ -4,13 +4,19 @@ local M = {}
 local api, uv = vim.api, vim.uv
 local locations, cached, dirty = {}, {}, {}
 local restoring = false
+local cwd_raw, cwd_normalized
 
 local function normalize(path)
   return uv.fs_realpath(path) or vim.fs.normalize(path)
 end
 
 local function workspace()
-  return normalize(vim.fn.getcwd())
+  local raw = vim.fn.getcwd()
+  if raw ~= cwd_raw then
+    cwd_raw = raw
+    cwd_normalized = normalize(raw)
+  end
+  return cwd_normalized
 end
 
 local function within(path, root)
@@ -143,10 +149,16 @@ end
 
 function M.setup()
   local group = api.nvim_create_augroup("ExplorerLocation", { clear = true })
-  api.nvim_create_autocmd({ "CursorMoved", "WinLeave", "BufWinLeave" }, {
+  api.nvim_create_autocmd("FileType", {
     group = group,
+    pattern = "NvimTree",
     callback = function(event)
-      if vim.bo[event.buf].filetype == "NvimTree" then M.remember() end
+      api.nvim_clear_autocmds({ group = group, buffer = event.buf })
+      api.nvim_create_autocmd({ "CursorMoved", "WinLeave", "BufWinLeave" }, {
+        group = group,
+        buffer = event.buf,
+        callback = M.remember,
+      })
     end,
   })
   api.nvim_create_autocmd("TabClosed", {

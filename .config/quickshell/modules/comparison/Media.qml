@@ -5,11 +5,12 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell.Services.Mpris
 import qs.components
+import qs.theme
 
 Item {
     id: root
     property real maximumWidth: 240
-    readonly property var player: Mpris.players.values.find(p => p.isPlaying) || Mpris.players.values[0] || null
+    readonly property var player: Mpris.players.values.find(p => p.isPlaying) || null
     implicitWidth: player ? Math.min(maximumWidth, row.implicitWidth) : 0
     implicitHeight: 26
     visible: player !== null && maximumWidth > 30
@@ -18,7 +19,7 @@ Item {
         anchors.fill: parent
         spacing: 6
         GlyphIcon {
-            glyph: root.player && root.player.isPlaying ? "󰎆" : "󰏤"
+            glyph: Icons.music
             color: Style.icon
             size: 14
         }
@@ -37,8 +38,16 @@ Item {
         id: mouse
         anchors.fill: parent
         hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
+        cursorShape: root.player && root.player.canTogglePlaying ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: if (root.player && root.player.canTogglePlaying) root.player.togglePlaying()
     }
-    ThemeTooltip { target: root; hovered: mouse.containsMouse; text: root.player ? root.player.trackTitle + "\nClick: play / pause" : "" }
+    ThemeTooltip {
+        target: root
+        hovered: mouse.containsMouse
+        text: {
+            if (!root.player) return "";
+            const title = root.player.trackTitle || root.player.identity;
+            return root.player.canTogglePlaying ? title + "\nClick: pause" : title;
+        }
+    }
 }

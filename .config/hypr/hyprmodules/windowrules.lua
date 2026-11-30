@@ -50,16 +50,39 @@ hl.window_rule({
 
 local browsers = "^(helium|chromium(-browser)?|[Gg]oogle-chrome(-stable)?|[Bb]rave-browser|firefox|org[.]mozilla[.]firefox)$"
 
--- Chromium/Helium window.open() popups can omit the Wayland transient-parent
--- hint. The reproduced popup maps as "about:blank - Helium", then changes
--- title. Keep this rule scoped to browsers and the initial title so regular
--- New Tab windows and ordinary pages stay tiled. A deliberately opened
--- standalone about:blank window also matches this fallback.
+-- Chromium/Helium window.open('', ..., 'popup') popups omit the Wayland
+-- transient-parent hint and map as "about:blank - Helium" before changing
+-- title. Keep this scoped to about:blank (not "Untitled", which normal
+-- --new-window URLs also use while loading) so regular windows stay tiled.
 hl.window_rule({
     name = "browser-blank-popups",
     match = {
         initial_class = browsers,
         initial_title = "^about:blank( - (Helium|Chromium|Google Chrome|Brave|Mozilla Firefox))?$",
+    },
+    float = true,
+    center = true,
+})
+
+-- Detached Chromium extension popups (chrome.windows.create({ type = "popup" }),
+-- e.g. password managers, passkeys, wallets, loggers) map as parentless
+-- xdg_toplevel windows with class "<browser>-<32-char a-p id>-<profile>".
+-- URL --app= windows use "<browser>-<host>__<path>-<profile>" and stay tiled.
+hl.window_rule({
+    name = "chromium-extension-popups",
+    match = {
+        initial_class = "^(chrome|chromium|brave|msedge|vivaldi|thorium)-[a-p]{32}-.*$",
+    },
+    float = true,
+    center = true,
+})
+
+-- Fallback for Chromium extension popups under other browser prefixes (when
+-- mapped before the page title replaces _crx_<id>) and Firefox extension popups.
+hl.window_rule({
+    name = "browser-extension-popups",
+    match = {
+        initial_title = "(?i)^(_crx_[a-p]{32}|extension: .*|chrome-extension://.*|moz-extension://.*)$",
     },
     float = true,
     center = true,
@@ -75,17 +98,6 @@ hl.window_rule({
     center = true,
 })
 
--- Visual: opacity for all windows (active/inactive)
-hl.window_rule({
-    match = { class = ".*" },
-    opacity = "0.98 0.98",
-})
-
--------------------
----- LAYER RULES ----
--------------------
-
--- Quickshell surfaces.
 hl.layer_rule({
     match = { namespace = "^quickshell-(bar|compare-.*|dev-.*)$" },
     blur = true,

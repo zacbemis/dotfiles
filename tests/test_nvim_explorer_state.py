@@ -1,11 +1,17 @@
 """Real nvim-tree cursor restoration, including independent Neovim launches."""
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shutil
+import struct
 import subprocess
 import tempfile
+import termios
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -327,6 +333,152 @@ tree.close()
 press(' e')
 selected(cwd .. '/zeta')
 ''')
+
+    def test_floating_windows_do_not_block_fullscreen_explorer(self):
+        self.run_lua(r'''
+local float_buf = api.nvim_create_buf(false, true)
+local float_win = api.nvim_open_win(float_buf, false, {
+  relative = 'editor', row = 0, col = 0, width = 10, height = 1, hide = true,
+})
+local function normal_wins()
+  local wins = {}
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    if api.nvim_win_get_config(win).relative == '' then wins[#wins + 1] = win end
+  end
+  return wins
+end
+api.nvim_exec_autocmds('VimEnter', {})
+assert(tree.is_visible() and vim.bo.filetype == 'NvimTree', 'floating windows must not block startup explorer')
+assert(#normal_wins() == 1 and #vim.fn.getbufinfo({buflisted=1}) == 0)
+
+tree.find_file({buf=target, focus=true})
+press('l')
+assert(vim.bo.filetype ~= 'NvimTree' and #normal_wins() == 1, 'opening a file must replace the full-screen tree')
+
+press(' q')
+assert(vim.wait(1000, function() return tree.is_visible() and vim.bo.filetype == 'NvimTree' end))
+assert(#normal_wins() == 1 and #vim.fn.getbufinfo({buflisted=1}) == 0)
+
+-- A lone empty window in a new tab with a floating window must be replaced in place by <leader>e.
+vim.cmd.tabnew()
+local tab_float = api.nvim_open_win(float_buf, false, {
+  relative = 'editor', row = 0, col = 0, width = 10, height = 1, hide = true,
+})
+assert(not tree.is_visible() and api.nvim_buf_get_name(0) == '' and #normal_wins() == 1)
+press(' e')
+assert(tree.is_visible() and vim.bo.filetype == 'NvimTree')
+assert(#normal_wins() == 1 and #vim.fn.getbufinfo({buflisted=1}) == 0)
+assert(api.nvim_win_is_valid(float_win) and api.nvim_win_is_valid(tab_float))
+''')
+
+    def run_interactive(self, args, lua_expr):
+        out = self.base / 'interactive.json'
+        if out.exists():
+            out.unlink()
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
+        probe = (
+            'lua vim.defer_fn(function() '
+            f'local res = (function() {lua_expr} end)(); '
+            f'vim.fn.writefile({{vim.json.encode(res)}}, {json.dumps(str(out))}); '
+            'vim.cmd("qa!") end, 400)'
+        )
+        env = dict(
+            os.environ,
+            XDG_CONFIG_HOME=str(ROOT / '.config'),
+            XDG_STATE_HOME=str(self.state),
+        )
+        proc = subprocess.Popen(
+            ['nvim', '-i', 'NONE', *args, '-c', probe],
+            cwd=self.workspace,
+            env=env,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            close_fds=True,
+        )
+        os.close(slave)
+        raw = bytearray()
+        deadline = time.monotonic() + 10
+        try:
+            while proc.poll() is None and time.monotonic() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.1)
+                if ready:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    raw.extend(chunk)
+        finally:
+            os.close(master)
+        proc.wait(timeout=5)
+        self.assertEqual(proc.returncode, 0, raw.decode('utf-8', 'replace'))
+        return json.loads(out.read_text()), bytes(raw)
+
+    def test_interactive_startup_opens_fullscreen_explorer_without_intro_or_unnamed_buffer(self):
+        snapshot_lua = r'''
+local norm, listed = {}, {}
+for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+  if vim.api.nvim_win_get_config(w).relative == '' then
+    local b = vim.api.nvim_win_get_buf(w)
+    norm[#norm + 1] = { ft = vim.bo[b].filetype, name = vim.api.nvim_buf_get_name(b) }
+  end
+end
+for _, b in ipairs(vim.api.nvim_list_bufs()) do
+  if vim.bo[b].buflisted then
+    listed[#listed + 1] = { id = b, ft = vim.bo[b].filetype, name = vim.api.nvim_buf_get_name(b) }
+  end
+end
+local root = require('nvim-tree.api').tree.get_nodes()
+return {
+  norm = norm,
+  listed = listed,
+  all_wins = #vim.api.nvim_list_wins(),
+  cur_ft = vim.bo.filetype,
+  root = root and root.absolute_path or nil,
+}
+'''
+        for args in ([], ['.']):
+            with self.subTest(args=args):
+                data, raw = self.run_interactive(args, snapshot_lua)
+                self.assertEqual(data['cur_ft'], 'NvimTree')
+                self.assertEqual([w['ft'] for w in data['norm']], ['NvimTree'])
+                self.assertEqual(data['listed'], [])
+                self.assertEqual(data['root'], str(self.workspace.resolve()))
+                self.assertGreater(data['all_wins'], 1, 'ui2 floating windows should be active in interactive mode')
+                self.assertNotIn(b'NVIM v', raw)
+                self.assertNotIn(b'[No Name]', raw)
+                self.assertNotIn(b'[New file]', raw)
+
+        flow, _ = self.run_interactive([], r'''
+local tree = require('nvim-tree.api').tree
+local file = vim.fn.getcwd() .. '/alpha/nested/target.txt'
+tree.find_file({ buf = file, focus = true })
+vim.api.nvim_feedkeys('l', 'xt', false)
+local after_open = {}
+for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+  if vim.api.nvim_win_get_config(w).relative == '' then
+    after_open[#after_open + 1] = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w))
+  end
+end
+vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(' q', true, false, true), 'xt', false)
+vim.wait(1000, function() return vim.bo.filetype == 'NvimTree' end)
+local after_close, listed = {}, {}
+for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+  if vim.api.nvim_win_get_config(w).relative == '' then
+    after_close[#after_close + 1] = vim.bo[vim.api.nvim_win_get_buf(w)].filetype
+  end
+end
+for _, b in ipairs(vim.api.nvim_list_bufs()) do
+  if vim.bo[b].buflisted then listed[#listed + 1] = vim.api.nvim_buf_get_name(b) end
+end
+return { after_open = after_open, after_close = after_close, listed = listed }
+''')
+        self.assertEqual(flow['after_open'], [str((self.workspace / 'alpha/nested/target.txt').resolve())])
+        self.assertEqual(flow['after_close'], ['NvimTree'])
+        self.assertEqual(flow['listed'], [])
 
 
 if __name__ == '__main__':

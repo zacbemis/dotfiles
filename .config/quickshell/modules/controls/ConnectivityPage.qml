@@ -219,7 +219,7 @@ Item {
                     Layout.fillWidth: true
                     text: root.clean(row.modelData.name)
                     subtitle: root.subtitle(row.modelData)
-                    glyph: root.wifiMode ? (row.modelData.strength > 65 ? "󰤨" : row.modelData.strength > 30 ? "󰤥" : "󰤟") : ""
+                    glyph: root.wifiMode ? (row.modelData.strength > 65 ? Icons.wifiHigh : row.modelData.strength > 30 ? Icons.wifiMedium : Icons.wifiLow) : Icons.bluetooth
                     tooltip: root.wifiMode ? row.modelData.strength + "% signal · " + root.securityLabel(row.modelData) : root.clean(row.modelData.name)
                     marked: !!row.modelData.connected
                     selected: root.expanded === row.modelData.id
@@ -263,11 +263,11 @@ Item {
             Layout.fillWidth: true
             ControlButton { quiet: true; text: root.wifiMode ? "Network settings…" : "Bluetooth settings…"; enabled: !ConnectivityService.readOnly && !ConnectivityService.fixture; onClicked: ConnectivityService.advanced(root.kind) }
             Item { Layout.fillWidth: true }
-            ControlButton { quiet: true; visible: !root.wifiMode; text: "󰓃"; iconOnly: true; tooltip: "Audio devices"; onClicked: ConnectivityService.open("audio") }
+            ControlButton { quiet: true; visible: !root.wifiMode; text: Icons.speakerHigh; iconOnly: true; tooltip: "Audio devices"; onClicked: ConnectivityService.open("audio") }
             ControlButton {
                 id: reloadButton
                 quiet: true
-                text: !root.wifiMode && root.connectionState.ownDiscovery ? "" : ""
+                text: !root.wifiMode && root.connectionState.ownDiscovery ? Icons.stop : Icons.refresh
                 iconOnly: true
                 tooltip: !root.wifiMode && root.connectionState.ownDiscovery ? "Stop discovery" : root.wifiMode ? "Reload networks" : "Reload devices"
                 enabled: root.canChange && root.connectionState.enabled

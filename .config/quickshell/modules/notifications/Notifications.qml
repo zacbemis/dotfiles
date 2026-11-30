@@ -60,10 +60,10 @@ Scope {
         function preview_app(app: string, summary: string, body: string): bool {
             return NotificationService.addPreview(summary, body, app);
         }
-        function group_toggle(app: string): bool { return FeatureSettings.notifications === "stacked" ? alternative.toggleGroup(app) : root.toggleGroup(app); }
+        function group_toggle(app: string): bool { return FeatureSettings.notifications === "stacked" ? (alternativeLoader.item ? alternativeLoader.item.toggleGroup(app) : false) : root.toggleGroup(app); }
         function filter(period: int): bool {
-            if (FeatureSettings.notifications !== "stacked" || period < 0 || period > 2) return false;
-            alternative.timeFilter = period;
+            if (FeatureSettings.notifications !== "stacked" || !alternativeLoader.item || period < 0 || period > 2) return false;
+            alternativeLoader.item.timeFilter = period;
             return true;
         }
         function group_expand(app: string): bool { return root.expandGroup(app); }
@@ -78,8 +78,9 @@ Scope {
         function status(): string {
             return JSON.stringify({mode: NotificationService.mode, count: root.count,
                 popups: NotificationService.popups.length,
-                view: FeatureSettings.notifications, alternative: alternative.metrics(),
-                fonts: FeatureSettings.notifications === "current" ? Theme.auditText(centerCard) : alternative.typography(),
+                view: FeatureSettings.notifications, alternative: alternativeLoader.item ? alternativeLoader.item.metrics() : null,
+                fonts: FeatureSettings.notifications === "current" ? Theme.auditText(centerCard)
+                    : (alternativeLoader.item ? alternativeLoader.item.typography() : []),
                 popupEligibleCount: NotificationService.notifications.filter(record => record.popupVisible).length,
                 dnd: root.dnd, unread: root.unreadCount,
                 groups: NotificationService.groups.map((group, index) => ({key: group.key, name: group.name,
@@ -97,6 +98,15 @@ Scope {
                     timeoutMs: record.timeoutMs, hovered: record.hovered, seen: record.seen,
                     receivedAt: record.receivedAt}))});
         }
+    }
+
+    Component {
+        id: originalPopupCard
+        NotificationCard { width: parent ? parent.width : 0; record: parent ? parent.record : null }
+    }
+    Component {
+        id: compactPopupCard
+        CompactCard { width: parent ? parent.width : 0; record: parent ? parent.record : null }
     }
 
     // One popup surface, on the current monitor. Never steals keyboard focus.
@@ -133,18 +143,21 @@ Scope {
                     Loader {
                         id: popupDelegate
                         required property var modelData
+                        readonly property var record: modelData
                         width: popupColumn.width
                         height: item ? item.implicitHeight : 0
-                        sourceComponent: FeatureSettings.notifications === "current" ? original : compact
-                        Component { id: original; NotificationCard { width: popupDelegate.width; record: popupDelegate.modelData } }
-                        Component { id: compact; CompactCard { width: popupDelegate.width; record: popupDelegate.modelData } }
+                        sourceComponent: FeatureSettings.notifications === "current" ? originalPopupCard : compactPopupCard
                     }
                 }
             }
         }
     }
 
-    AlternativeCenter { id: alternative }
+    LazyLoader {
+        id: alternativeLoader
+        active: FeatureSettings.notifications !== "current"
+        AlternativeCenter {}
+    }
 
     OverlayWindow {
         id: centerWindow
@@ -161,9 +174,10 @@ Scope {
             y: centerWindow.windowInsets.top
             width: Math.max(0, Math.min(360, parent.width - centerWindow.windowInsets.left - centerWindow.windowInsets.right))
             height: Math.max(0, Math.min(root.count > 0 ? 560 : 300, parent.height - y - centerWindow.windowInsets.bottom))
-            radius: 12
+            radius: LayoutMetrics.rounding
             color: Theme.background
             border.color: Theme.outlineVariant
+            border.width: LayoutMetrics.borderWidth
             MouseArea { anchors.fill: parent }
 
             ColumnLayout {
@@ -187,7 +201,7 @@ Scope {
                         onRequested: value => { if (value !== NotificationService.dnd) NotificationService.toggleDnd(); }
                     }
                     ThemeButton {
-                        text: "󰎟"
+                        text: Icons.clearAll
                         iconOnly: true
                         baseColor: Theme.controlBackground
                         enabled: root.count > 0
@@ -218,7 +232,7 @@ Scope {
                             elide: Text.ElideRight
                         }
                         ThemeButton {
-                            text: ""
+                            text: Icons.refresh
                             iconOnly: true
                             surfaceColor: Theme.controlBackground
                             enabled: !UpdateService.checking
@@ -226,11 +240,11 @@ Scope {
                             tooltip: UpdateService.error || "Check updates"
                         }
                         ThemeButton {
-                            text: ""
+                            text: Icons.download
                             iconOnly: true
                             surfaceColor: Theme.controlBackground
                             onClicked: UpdateService.runUpdates()
-                            tooltip: "Open updater in Kitty"
+                            tooltip: "Open updater in Alacritty"
                         }
                     }
                 }
@@ -269,7 +283,7 @@ Scope {
                             }
                         }
                         ThemeButton {
-                            text: ""
+                            text: Icons.prev
                             iconOnly: true
                             surfaceColor: Theme.controlBackground
                             enabled: !!mediaCard.player && mediaCard.player.canGoPrevious
@@ -277,7 +291,7 @@ Scope {
                             tooltip: "Previous track"
                         }
                         ThemeButton {
-                            text: mediaCard.player && mediaCard.player.isPlaying ? "" : ""
+                            text: mediaCard.player && mediaCard.player.isPlaying ? Icons.pause : Icons.play
                             iconOnly: true
                             surfaceColor: Theme.controlBackground
                             enabled: !!mediaCard.player && mediaCard.player.canTogglePlaying
@@ -285,7 +299,7 @@ Scope {
                             tooltip: "Play / pause"
                         }
                         ThemeButton {
-                            text: ""
+                            text: Icons.next
                             iconOnly: true
                             surfaceColor: Theme.controlBackground
                             enabled: !!mediaCard.player && mediaCard.player.canGoNext
@@ -293,7 +307,7 @@ Scope {
                             tooltip: "Next track"
                         }
                         ThemeButton {
-                            text: "󰑓"
+                            text: Icons.switchPlayer
                             iconOnly: true
                             visible: Mpris.players.values.length > 1
                             surfaceColor: Theme.controlBackground

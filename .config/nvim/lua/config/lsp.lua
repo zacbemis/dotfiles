@@ -12,17 +12,23 @@ function M.setup()
 
   vim.lsp.config("lua_ls", {
     on_init = function(client)
-      local root = client.config.root_dir
-      -- Respect a project's own Lua settings when provided.
-      if root and (vim.uv.fs_stat(root .. "/.luarc.json") or vim.uv.fs_stat(root .. "/.luarc.jsonc")) then
+      local root = client.workspace_folders and client.workspace_folders[1] and client.workspace_folders[1].name
+        or client.config.root_dir
+      -- Respect a project's own Lua settings when provided (except our own config).
+      if root and root ~= vim.fn.stdpath("config")
+        and (vim.uv.fs_stat(root .. "/.luarc.json") or vim.uv.fs_stat(root .. "/.luarc.jsonc")) then
         return
       end
       client.config.settings.Lua = vim.tbl_deep_extend("force", client.config.settings.Lua or {}, {
-        runtime = { version = "LuaJIT" },
-        diagnostics = { globals = { "vim" } },
+        runtime = {
+          version = "LuaJIT",
+          path = { "lua/?.lua", "lua/?/init.lua" },
+        },
         workspace = { checkThirdParty = false, library = { vim.env.VIMRUNTIME } },
       })
     end,
+    -- Non-empty settings triggers Neovim's automatic workspace/didChangeConfiguration.
+    settings = { Lua = {} },
   })
 
   -- Give each Java project its own workspace, even when folder names match.
@@ -72,12 +78,18 @@ function M.setup()
   vim.api.nvim_create_autocmd("LspAttach", {
     group = group,
     callback = function(event)
-      local function map(key, action, desc, modes)
-        vim.keymap.set(modes or "n", key, action, { buffer = event.buf, desc = desc })
+      local function map(key, action, desc, opts)
+        vim.keymap.set(
+          opts and opts.modes or "n",
+          key,
+          action,
+          { buffer = event.buf, desc = desc, nowait = opts and opts.nowait or false }
+        )
       end
       map("gd", vim.lsp.buf.definition, "Go to definition")
       map("gD", vim.lsp.buf.declaration, "Go to declaration")
-      map("gr", vim.lsp.buf.references, "Find references")
+      -- nowait avoids hanging under timeout=false against Neovim 0.12's default gr* mappings.
+      map("gr", vim.lsp.buf.references, "Find references", { nowait = true })
       map("gi", vim.lsp.buf.implementation, "Go to implementation")
       map("K", vim.lsp.buf.hover, "Hover documentation")
       map("<leader>cs", vim.lsp.buf.signature_help, "Signature help")

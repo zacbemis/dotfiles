@@ -16,7 +16,7 @@ ColumnLayout {
         ThemeText { Layout.fillWidth: true; text: root.title; textRole: "label"; elide: Text.ElideRight }
         ControlButton {
             iconOnly: true
-            text: root.kind === "input" ? (root.reading.muted ? "󰍭" : "󰍬") : root.reading.muted ? "󰝟" : "󰕾"
+            text: root.kind === "input" ? (root.reading.muted ? Icons.micSlash : Icons.mic) : root.reading.muted ? Icons.speakerSlash : Icons.speakerHigh
             tooltip: (root.reading.muted ? "Unmute " : "Mute ") + (root.kind === "input" ? "microphone" : root.kind === "output" ? "sound" : root.title)
             baseColor: root.reading.muted ? Theme.activeBackground : Theme.surfaceContainerHigh
             enabled: root.reading.available && !AudioService.readOnly

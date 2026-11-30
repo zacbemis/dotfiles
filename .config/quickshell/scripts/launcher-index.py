@@ -17,11 +17,12 @@ def commands():
         if not directory:
             continue
         try:
-            for entry in os.scandir(directory):
-                if entry.is_file() and os.access(entry.path, os.X_OK):
-                    found.add(entry.name)
-                    if len(found) >= 20000:
-                        return sorted(found, key=normalized)
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.is_file() and os.access(entry.path, os.X_OK):
+                        found.add(entry.name)
+                        if len(found) >= 20000:
+                            return sorted(found, key=normalized)
         except OSError:
             continue
     return sorted(found, key=normalized)
@@ -31,7 +32,7 @@ def files(query):
     expanded = os.path.expanduser(query)
     path = Path(expanded)
     directory = path if expanded.endswith(os.sep) else path.parent
-    prefix = "" if expanded.endswith(os.sep) else path.name
+    prefix = "" if expanded.endswith(os.sep) else normalized(path.name)
     result = []
     try:
         if directory.parent != directory:
@@ -39,7 +40,7 @@ def files(query):
                            "detail": "Parent folder", "value": str(directory.parent), "icon": "go-up"})
         with os.scandir(directory) as entries:
             for entry in entries:
-                if entry.name.startswith(".") or not normalized(entry.name).startswith(normalized(prefix)):
+                if entry.name.startswith(".") or not normalized(entry.name).startswith(prefix):
                     continue
                 folder = entry.is_dir()
                 result.append({"key": "file:" + entry.path, "kind": "directory" if folder else "file",

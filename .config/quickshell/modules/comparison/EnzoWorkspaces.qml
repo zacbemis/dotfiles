@@ -23,8 +23,9 @@ RowLayout {
             id: pill
             required property var modelData
             readonly property bool active: modelData.focused
-            implicitWidth: Math.max(active ? 28 : 10, apps.implicitWidth ? apps.implicitWidth + 12 : 0)
-            implicitHeight: apps.implicitWidth ? 22 : 10
+            readonly property bool hasApps: apps.implicitWidth > 0
+            implicitWidth: Math.max(active ? 28 : 22, hasApps ? apps.implicitWidth + 12 : 0)
+            implicitHeight: 22
             Layout.alignment: Qt.AlignVCenter
             radius: height / 2
             scale: mouse.containsMouse ? 1.1 : 1

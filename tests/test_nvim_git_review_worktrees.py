@@ -233,18 +233,18 @@ assert(#unnamed() == 0, 'the new editor tab must not leave a [No Name] buffer be
 review.focus_sidebar()
 assert(api.nvim_get_current_tabpage() == review_tab and vim.deep_equal(review_windows, api.nvim_tabpage_list_wins(review_tab)))
 assert(vim.fn.getcwd() == review_cwd and api.nvim_get_current_line():find('linked (worktree:', 1, true))
--- A desktop launch uses a new Kitty process without creating an editor tab.
+-- A desktop launch uses a new Alacritty process without creating an editor tab.
 local launcher = workspace .. '/bin'
 vim.fn.mkdir(launcher)
-local launch_record = workspace .. '/kitty launch'
+local launch_record = workspace .. '/alacritty launch'
 vim.env.PATH = launcher .. ':' .. vim.env.PATH
 vim.env.WORKTREE_LAUNCH_TEST = launch_record
-vim.fn.writefile({'#!/bin/sh', 'printf "%s\\n" "$@" > "$WORKTREE_LAUNCH_TEST"'}, launcher .. '/kitty')
-assert(vim.uv.fs_chmod(launcher .. '/kitty', 493))
+vim.fn.writefile({'#!/bin/sh', 'printf "%s\\n" "$@" > "$WORKTREE_LAUNCH_TEST"'}, launcher .. '/alacritty')
+assert(vim.uv.fs_chmod(launcher .. '/alacritty', 493))
 vim.env.DISPLAY = ':test'
 press('gS')
 assert(vim.wait(2000, function() return vim.fn.getfsize(launch_record) > 0 end), notice)
-assert(vim.deep_equal(vim.fn.readfile(launch_record), {'--directory', linked, vim.v.progpath}))
+assert(vim.deep_equal(vim.fn.readfile(launch_record), {'--working-directory', linked, '-e', vim.v.progpath}))
 assert(api.nvim_get_current_tabpage() == review_tab and review.is_active() and #api.nvim_list_tabpages() == 3)
 press('H')
 choose('origin/remote-only')

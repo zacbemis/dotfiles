@@ -1,8 +1,8 @@
 return {
   {
     "saghen/blink.cmp",
-    version = "1.*", -- Stable completion API, not the in-development v2.
-    lazy = false,
+    version = "1.*", -- Stable completion API with prebuilt Rust fuzzy binaries.
+    event = { "InsertEnter", "CmdlineEnter" },
     opts = {
       keymap = {
         preset = "default", -- Keep Ctrl-y and the existing navigation aliases.
@@ -19,15 +19,16 @@ return {
         list = { selection = { preselect = true, auto_insert = false } },
         documentation = { auto_show = false },
       },
-      fuzzy = { implementation = "lua" }, -- No native binary/build required.
+      fuzzy = { implementation = "prefer_rust" },
     },
   },
   {
     "neovim/nvim-lspconfig",
-    lazy = false,
+    event = { "BufReadPre", "BufNewFile" },
     dependencies = {
       {
         "mason-org/mason.nvim",
+        cmd = "Mason",
         opts = {
           install_root_dir = vim.fn.stdpath("data") .. "/mason",
           ui = { border = "rounded" },

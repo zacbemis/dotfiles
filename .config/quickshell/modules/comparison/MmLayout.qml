@@ -5,6 +5,7 @@
 import QtQuick
 import Quickshell
 import qs.services
+import qs.theme
 
 Rectangle {
     id: root
@@ -22,7 +23,7 @@ Rectangle {
         Action {
             id: applicationsButton
             anchors.verticalCenter: parent.verticalCenter
-            glyph: "󰀻"
+            glyph: Icons.apps
             tooltip: "Applications"
             onClicked: ShellProfile.activate("launcher")
         }

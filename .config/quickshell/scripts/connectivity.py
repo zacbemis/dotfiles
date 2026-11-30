@@ -10,12 +10,18 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import sys
 import uuid
 from urllib.parse import urlsplit
 
 import gi
 from gi.repository import Gio, GLib
+try:
+    from gi.repository import GLibUnix
+    unix_signal_add = GLibUnix.signal_add
+except ImportError:
+    unix_signal_add = GLib.unix_signal_add
 
 AGENT_XML = '''<node><interface name="org.bluez.Agent1">
 <method name="Release"/><method name="Cancel"/>
@@ -153,6 +159,8 @@ class Bridge:
             self.bluez = None
 
     def schedule(self, *_):
+        if self.panel_closed and not self.busy and not self.vpn_pending and not self.wifi_attempt:
+            return
         if not self.emit_timer:
             self.emit_timer = GLib.timeout_add(120, self.emit)
 
@@ -175,33 +183,41 @@ class Bridge:
         self.wifi_adapter = device.get_path() if device else ""
         flags = getattr(NM, "80211ApSecurityFlags")
         rows = {}
+        aps = list(device.get_access_points()) if device else []
         if device:
             active_ap = device.get_active_access_point()
             active_connection = device.get_active_connection()
-            if device.get_state() == NM.DeviceState.ACTIVATED and active_ap and self.wifi_attempt and self.wifi_attempt["target"] == active_ap.get_path():
+            available_conns = list(device.get_available_connections())
+            dev_state = device.get_state()
+            dev_path = device.get_path()
+            if dev_state == NM.DeviceState.ACTIVATED and active_ap and self.wifi_attempt and self.wifi_attempt["target"] == active_ap.get_path():
                 self.wifi_attempt = self.wifi_failure = None
-            for ap in device.get_access_points():
-                ssid = bytes(ap.get_ssid().get_data()) if ap.get_ssid() else b""
+            eap = int(flags.KEY_MGMT_802_1X) | int(getattr(flags, "KEY_MGMT_EAP_SUITE_B_192", 0))
+            owe = int(getattr(flags, "KEY_MGMT_OWE", 0)) | int(getattr(flags, "KEY_MGMT_OWE_TM", 0))
+            sae_flag = int(flags.KEY_MGMT_SAE)
+            psk_flag = int(flags.KEY_MGMT_PSK)
+            connecting = NM.DeviceState.PREPARE <= dev_state < NM.DeviceState.ACTIVATED
+            attempting = bool(self.wifi_attempt and self.wifi_attempt["adapter"] == dev_path)
+            for ap in aps:
+                ssid_bytes = ap.get_ssid()
+                ssid = bytes(ssid_bytes.get_data()) if ssid_bytes else b""
                 if not ssid:  # Hidden SSIDs are configured explicitly in the advanced editor.
                     continue
                 bits = int(ap.get_rsn_flags()) | int(ap.get_wpa_flags())
-                eap = int(flags.KEY_MGMT_802_1X) | int(getattr(flags, "KEY_MGMT_EAP_SUITE_B_192", 0))
-                owe = int(getattr(flags, "KEY_MGMT_OWE", 0)) | int(getattr(flags, "KEY_MGMT_OWE_TM", 0))
-                security = "enterprise" if bits & eap else "sae" if bits & int(flags.KEY_MGMT_SAE) else "wpa" if bits & int(flags.KEY_MGMT_PSK) else "owe" if bits & owe else "wep" if int(ap.get_flags()) & 1 else "open"
-                profiles = [c for c in device.get_available_connections() if ap.connection_valid(c)]
+                security = "enterprise" if bits & eap else "sae" if bits & sae_flag else "wpa" if bits & psk_flag else "owe" if bits & owe else "wep" if int(ap.get_flags()) & 1 else "open"
+                profiles = [c for c in available_conns if ap.connection_valid(c)]
                 profile = next((c for c in profiles if active_connection and c.get_uuid() == active_connection.get_uuid()), None) or (profiles[0] if profiles else None)
-                active = bool(active_ap and ap.get_path() == active_ap.get_path())
-                attempting = bool(self.wifi_attempt and self.wifi_attempt["adapter"] == device.get_path())
-                pending = attempting and self.wifi_attempt["target"] == ap.get_path()
-                connecting = NM.DeviceState.PREPARE <= device.get_state() < NM.DeviceState.ACTIVATED
-                connected = active and device.get_state() == NM.DeviceState.ACTIVATED
+                ap_path = ap.get_path()
+                active = bool(active_ap and ap_path == active_ap.get_path())
+                pending = attempting and self.wifi_attempt["target"] == ap_path
+                connected = active and dev_state == NM.DeviceState.ACTIVATED
                 key = (ssid, security)
-                row = {"id": ap.get_path(), "name": ssid.decode("utf-8", "replace"), "strength": int(ap.get_strength()),
+                row = {"id": ap_path, "name": ssid.decode("utf-8", "replace"), "strength": int(ap.get_strength()),
                        "security": security, "saved": bool(profile), "profile": profile.get_uuid() if profile else "",
                        "passwordKind": profile.get_setting_wireless_security().get_key_mgmt() if profile and profile.get_setting_wireless_security() else security,
                        "connected": connected, "connecting": connecting and (pending if attempting else active),
-                       "failed": bool(self.wifi_failure and self.wifi_failure["target"] == ap.get_path()),
-                       "retryPassword": bool(self.wifi_failure and self.wifi_failure["target"] == ap.get_path() and self.wifi_failure.get("auth")),
+                       "failed": bool(self.wifi_failure and self.wifi_failure["target"] == ap_path),
+                       "retryPassword": bool(self.wifi_failure and self.wifi_failure["target"] == ap_path and self.wifi_failure.get("auth")),
                        "advanced": security in {"enterprise", "wep"}}
                 old = rows.get(key)
                 if old is None or (row["connected"], row["strength"]) > (old["connected"], old["strength"]):
@@ -214,7 +230,7 @@ class Bridge:
             matches = [r for r in rows.values() if r["profile"] == profile.get_uuid()]
             profiles.append({"id": profile.get_uuid(), "profile": profile.get_uuid(), "name": profile.get_id(),
                              "ssid": bytes(ssid.get_data()).decode("utf-8", "replace") if ssid else "",
-                             "available": bool(device and any(ap.connection_valid(profile) for ap in device.get_access_points())), "connected": any(r["connected"] for r in matches),
+                             "available": bool(device and any(ap.connection_valid(profile) for ap in aps)), "connected": any(r["connected"] for r in matches),
                              "autoconnect": profile.get_setting_connection().get_autoconnect()})
         phase = "unavailable"
         if device:
@@ -314,7 +330,9 @@ class Bridge:
         if c["action"] == "vpn.connect":
             if row["active"]:
                 raise ValueError("That VPN is already active.")
-            profile = next(p for p in self.nm.get_connections() if p.get_uuid() == row["id"])
+            profile = next((p for p in self.nm.get_connections() if p.get_uuid() == row["id"]), None)
+            if not profile:
+                raise ValueError("That VPN profile is no longer available.")
             self.begin(c["action"], row["id"])
             self.vpn_pending = row["id"]
             self.nm.activate_connection_async(profile, None, None, self.cancel, self.nm_done("activate_connection_finish"))
@@ -438,9 +456,12 @@ class Bridge:
         try:
             action = validate(command)
             if action == "refresh":
-                pass  # Keep asynchronous VPN failures visible when the panel reopens.
+                self.panel_closed = False  # Keep asynchronous VPN failures visible when the panel reopens.
             elif action in {"panel.close", "cancel"}:
                 self.panel_closed = True
+                if self.emit_timer:
+                    GLib.source_remove(self.emit_timer)
+                    self.emit_timer = 0
                 self.stop_discovery()
                 if self.busy == "bluetooth.pair" or self.prompt:
                     self.cancel_operation()
@@ -496,7 +517,9 @@ class Bridge:
                          GLib.Variant("(ssv)", ("org.freedesktop.NetworkManager", "WirelessEnabled", GLib.Variant("b", c["enabled"]))),
                          lambda error, _: self.finish(error), service="org.freedesktop.NetworkManager")
             return
-        device = next(d for d in self.nm.get_devices() if d.get_path() == self.wifi_adapter)
+        device = next((d for d in self.nm.get_devices() if d.get_path() == self.wifi_adapter), None)
+        if not device:
+            raise ValueError("The Wi-Fi adapter is no longer available.")
         if action == "wifi.scan":
             self.begin(action)
             device.request_scan_async(self.cancel, self.nm_done("request_scan_finish"))
@@ -504,7 +527,9 @@ class Bridge:
         row = next((r for r in state["networks"] if r["id"] == c["target"]), None)
         if not row:
             raise ValueError("The network is no longer available. Reload the list and try again.")
-        ap = next(a for a in device.get_access_points() if a.get_path() == row["id"])
+        ap = next((a for a in device.get_access_points() if a.get_path() == row["id"]), None)
+        if not ap:
+            raise ValueError("The network is no longer available. Reload the list and try again.")
         if action == "wifi.disconnect":
             active = device.get_active_connection()
             if not row["connected"] or not active:
@@ -545,7 +570,9 @@ class Bridge:
             if row["saved"]:
                 if c.get("password"):
                     raise ValueError("Edit the saved password in Advanced settings.")
-                profile = next(p for p in self.nm.get_connections() if p.get_uuid() == row["profile"])
+                profile = next((p for p in self.nm.get_connections() if p.get_uuid() == row["profile"]), None)
+                if not profile:
+                    raise ValueError("No saved profile exists for that network.")
                 self.begin(action, row["id"])
                 self.nm.activate_connection_async(profile, device, ap.get_path(), self.cancel, self.nm_done("activate_connection_finish"))
                 return
@@ -608,6 +635,8 @@ class Bridge:
                     if self.panel_closed:
                         self.stop_discovery()
                     else:
+                        if self.discovery_timer:
+                            GLib.source_remove(self.discovery_timer)
                         self.discovery_timer = GLib.timeout_add_seconds(60, self.stop_discovery)
                 self.finish(error)
             self.bt_call(adapter, "org.bluez.Adapter1", "StartDiscovery", callback=started)
@@ -698,7 +727,9 @@ class Bridge:
         if kind == "passkey" and not re.fullmatch(r"\d{1,6}", value):
             raise ValueError("Enter a numeric passkey of up to six digits.")
         if self.fixture is not None:
-            device = next(d for d in self.fixture["bluetooth"]["devices"] if d["id"] == self.target)
+            device = next((d for d in self.fixture["bluetooth"]["devices"] if d["id"] == self.target), None)
+            if not device:
+                raise ValueError("The device is no longer available.")
             device["paired"] = device["connected"] = True
         if self.invocation:
             self.invocation.return_value(GLib.Variant("(s)", (value,)) if kind == "pin" else GLib.Variant("(u)", (int(value),)) if kind == "passkey" else None)
@@ -858,6 +889,12 @@ class Bridge:
                     self.error = "Invalid request."
                     self.emit()
             return True
+        def shutdown(*_):
+            self.cleanup()
+            self.loop.quit()
+            return False
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            unix_signal_add(GLib.PRIORITY_DEFAULT, sig, shutdown)
         GLib.io_add_watch(sys.stdin.fileno(), GLib.IO_IN | GLib.IO_HUP, read)
         self.emit()
         self.loop.run()

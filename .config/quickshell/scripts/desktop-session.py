@@ -106,7 +106,14 @@ def operation_lock():
 
 def spawn(command, name, environment=None):
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (STATE / (name + ".log")).open("a") as log:
+    log_path = STATE / (name + ".log")
+    try:
+        if log_path.exists() and log_path.stat().st_size > 1_048_576:
+            tail = log_path.read_bytes()[-262_144:]
+            log_path.write_bytes(tail)
+    except OSError:
+        pass
+    with log_path.open("a") as log:
         return subprocess.Popen(command, env=ENV if environment is None else environment, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, start_new_session=True)
 
@@ -193,6 +200,18 @@ def activate():
     start_shell()
 
 
+def dispatch_panel(action):
+    call = ("launcher", "mode", action) if action in {"run", "files"} else (action, "toggle")
+    data = session()
+    if alive(data.get("supervisor")) and alive(data.get("shell")):
+        try:
+            return ipc(*call)
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            pass
+    activate()
+    return ipc(*call)
+
+
 def main():
     action = sys.argv[1] if len(sys.argv) > 1 else "start"
     if action == "serve":
@@ -211,8 +230,7 @@ def main():
             ENV["QUICKSHELL_STARTUP_UPDATES"] = "0"
             start_shell()
         elif action in {"launcher", "wallpaper", "notifications", "controls", "settings", "run", "files"}:
-            activate()
-            print(ipc("launcher", "mode", action) if action in {"run", "files"} else ipc(action, "toggle"))
+            print(dispatch_panel(action))
         else:
             raise RuntimeError("usage: desktop.sh start|activate|restart|stop|status|launcher|run|files|wallpaper|notifications|controls|settings")
 

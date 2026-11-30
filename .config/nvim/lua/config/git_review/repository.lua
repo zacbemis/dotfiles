@@ -167,4 +167,27 @@ function M.unstage(root, path)
   end
 end
 
+-- Non-blocking repository change probe for background polling.
+function M.fingerprint_async(root, done)
+  local pending, parts, failed = 2, {}, false
+  local function finish(slot, result)
+    if result.code ~= 0 then failed = true end
+    parts[slot] = result.stdout or ""
+    pending = pending - 1
+    if pending == 0 then
+      done(not failed and (parts[1] .. "\0\0" .. parts[2]) or nil)
+    end
+  end
+  vim.system(
+    command(root, { "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all" }),
+    { text = false },
+    vim.schedule_wrap(function(res) finish(1, res) end)
+  )
+  vim.system(
+    command(root, { "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/", "refs/remotes/" }),
+    { text = false },
+    vim.schedule_wrap(function(res) finish(2, res) end)
+  )
+end
+
 return M

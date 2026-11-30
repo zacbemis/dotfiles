@@ -19,12 +19,16 @@ OverlayWindow {
     readonly property bool stacked: FeatureSettings.notifications === "stacked"
     property int timeFilter: 0
     property var collapsed: []
-    SystemClock { id: clock; precision: SystemClock.Minutes }
+    SystemClock { id: clock; enabled: root.opened; precision: SystemClock.Minutes }
     onOpenedChanged: if (opened) NotificationService.markRead()
+    readonly property double nowMs: clock.date.getTime()
+    readonly property double todayStartMs: {
+        const start = new Date(clock.date);
+        start.setHours(0, 0, 0, 0);
+        return start.getTime();
+    }
     function recent(record): bool {
-        const now = clock.date.getTime();
-        const start = new Date(clock.date); start.setHours(0, 0, 0, 0);
-        return timeFilter === 0 || record.receivedAt >= (timeFilter === 1 ? now - 3600000 : start.getTime());
+        return timeFilter === 0 || record.receivedAt >= (timeFilter === 1 ? nowMs - 3600000 : todayStartMs);
     }
     function records(group) { return group && group.records ? group.records.filter(record => recent(record)) : []; }
     readonly property var shown: NotificationService.notifications.filter(record => recent(record))
@@ -48,9 +52,10 @@ OverlayWindow {
         y: root.windowInsets.top
         width: Math.max(0, Math.min(root.stacked ? 380 : 360, parent.width - root.windowInsets.left - root.windowInsets.right))
         height: Math.max(0, Math.min(root.shown.length ? (root.stacked ? 560 : 480) : 220, parent.height - y - root.windowInsets.bottom))
-        radius: root.stacked ? 16 : 6
+        radius: LayoutMetrics.rounding
         color: Theme.background
         border.color: Theme.outlineVariant
+        border.width: LayoutMetrics.borderWidth
         MouseArea { anchors.fill: parent }
         ColumnLayout {
             anchors.fill: parent
@@ -59,7 +64,7 @@ OverlayWindow {
             RowLayout {
                 Layout.fillWidth: true
                 ThemeText { Layout.fillWidth: true; textRole: "title"; text: NotificationService.mode === "preview" ? "Notifications · Preview" : "Notifications"; font.pixelSize: 15; elide: Text.ElideRight }
-                ThemeButton { text: "󰎟"; iconOnly: true; tooltip: "Clear notifications"; enabled: NotificationService.notifications.length > 0; onClicked: NotificationService.dismissAll() }
+                ThemeButton { text: Icons.clearAll; iconOnly: true; tooltip: "Clear notifications"; enabled: NotificationService.notifications.length > 0; onClicked: NotificationService.dismissAll() }
                 ThemeToggle {
                     label: "Do not disturb"
                     value: NotificationService.dnd
@@ -129,7 +134,7 @@ OverlayWindow {
                                 surfaceColor: Theme.surfaceContainer
                                 onClicked: root.toggleGroup(group.modelData.key)
                             }
-                            ThemeButton { text: "󰆴"; iconOnly: true; surfaceColor: Theme.surfaceContainer; tooltip: "Dismiss group"; opacity: groupHover.hovered || group.activeFocus || activeFocus ? 1 : 0; enabled: opacity > 0; onClicked: NotificationService.dismissGroup(group.modelData.key) }
+                            ThemeButton { text: Icons.trash; iconOnly: true; surfaceColor: Theme.surfaceContainer; tooltip: "Dismiss group"; opacity: groupHover.hovered || group.activeFocus || activeFocus ? 1 : 0; enabled: opacity > 0; onClicked: NotificationService.dismissGroup(group.modelData.key) }
                         }
                         Repeater {
                             id: cards

@@ -16,6 +16,29 @@ local function unchanged(state)
     and vim.deep_equal(state.after_cursor, vim.api.nvim_win_get_cursor(0))
 end
 
+local function restore_buffer(state)
+  if state.seq then
+    if vim.fn.undotree().seq_cur ~= state.seq then
+      vim.cmd("silent undo " .. state.seq)
+    end
+    return
+  end
+  -- Fallback when buffer undo is disabled (undolevels == -1).
+  local current = vim.api.nvim_buf_get_lines(state.buf, 0, -1, false)
+  local first, old_end, new_end = 0, #state.lines, #current
+  while first < math.min(old_end, new_end) and state.lines[first + 1] == current[first + 1] do
+    first = first + 1
+  end
+  while old_end > first and new_end > first and state.lines[old_end] == current[new_end] do
+    old_end, new_end = old_end - 1, new_end - 1
+  end
+  if old_end ~= first or new_end ~= first then
+    local replacement = {}
+    for i = first + 1, old_end do replacement[#replacement + 1] = state.lines[i] end
+    vim.api.nvim_buf_set_lines(state.buf, first, new_end, false, replacement)
+  end
+end
+
 local function replace_with_tab(cmp, state)
   pending = nil
   cmp.hide()
@@ -31,25 +54,12 @@ local function replace_with_tab(cmp, state)
       vim.api.nvim_feedkeys(esc, "nx", false)
     end
 
-    -- Restore only changed lines, including any auto-imports or snippet text.
-    local current = vim.api.nvim_buf_get_lines(state.buf, 0, -1, false)
-    local first, old_end, new_end = 0, #state.lines, #current
-    while first < math.min(old_end, new_end) and state.lines[first + 1] == current[first + 1] do
-      first = first + 1
-    end
-    while old_end > first and new_end > first and state.lines[old_end] == current[new_end] do
-      old_end, new_end = old_end - 1, new_end - 1
-    end
-    if old_end ~= first or new_end ~= first then
-      local replacement = {}
-      for i = first + 1, old_end do replacement[#replacement + 1] = state.lines[i] end
-      vim.api.nvim_buf_set_lines(state.buf, first, new_end, false, replacement)
-    end
+    restore_buffer(state)
     vim.api.nvim_win_set_cursor(state.win, state.cursor)
     -- Non-remapped Tab uses Neovim's normal expandtab/softtabstop behavior.
     local insert = ""
     if was_selecting then
-      insert = state.cursor[2] >= #state.lines[state.cursor[1]] and "a" or "i"
+      insert = state.cursor[2] >= state.line_len and "a" or "i"
     end
     vim.api.nvim_feedkeys(insert .. tab, "in", false)
   end)
@@ -70,12 +80,23 @@ function M.tab(cmp)
   end
 
   if not cmp.is_visible() then return end
+  local buf = vim.api.nvim_get_current_buf()
   local state = {
-    buf = vim.api.nvim_get_current_buf(),
+    buf = buf,
     win = vim.api.nvim_get_current_win(),
-    lines = vim.api.nvim_buf_get_lines(0, 0, -1, false),
     cursor = vim.api.nvim_win_get_cursor(0),
+    line_len = #vim.api.nvim_get_current_line(),
   }
+  -- Prefer an O(1) undo checkpoint over snapshotting the entire buffer on every Tab.
+  local ul = vim.bo[buf].undolevels
+  local effective_ul = ul == -123456 and vim.o.undolevels or ul
+  if effective_ul >= 0 then
+    vim.bo[buf].undolevels = ul
+    state.seq = vim.fn.undotree().seq_cur
+  else
+    state.lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  end
+
   pending = state
   local accepted = cmp.select_and_accept({
     callback = function()

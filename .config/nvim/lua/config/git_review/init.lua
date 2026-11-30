@@ -238,22 +238,53 @@ function M.open()
   current.sidebar:attach()
   current.phase = "ready"
   update_header(current)
-  api.nvim_create_autocmd({ "WinEnter", "TabEnter", "CursorMoved" }, {
+  api.nvim_create_autocmd({ "WinEnter", "TabEnter" }, {
     group = current.group,
-    callback = function(event)
-      if event.event ~= "CursorMoved" or current.sidebar:focused() then update_header(current) end
-    end,
+    callback = function() update_header(current) end,
   })
-  api.nvim_create_autocmd({ "BufWritePost", "FocusGained" }, {
+  api.nvim_create_autocmd("BufWritePost", {
     group = current.group,
     callback = function() vim.schedule(function() if session == current then M.refresh() end end) end,
   })
+
+  local polling, focused = false, true
+  local function poll()
+    if session ~= current or not focused or polling or current.phase ~= "ready"
+      or api.nvim_get_current_tabpage() ~= current.tab then
+      return
+    end
+    polling = true
+    local probe_root = current.selection and current.selection.root or current.root
+    repository.fingerprint_async(probe_root, function(fingerprint)
+      polling = false
+      if session ~= current or not fingerprint then return end
+      local stamped = probe_root .. "\0" .. fingerprint
+      if current.fingerprint == nil then
+        current.fingerprint = stamped
+        return
+      end
+      if stamped ~= current.fingerprint then
+        current.fingerprint = stamped
+        local refreshed, err = pcall(M.refresh)
+        if not refreshed then current.timer:stop(); notify(err) end
+      end
+    end)
+  end
+
+  api.nvim_create_autocmd("FocusLost", {
+    group = current.group,
+    callback = function() focused = false end,
+  })
+  api.nvim_create_autocmd("FocusGained", {
+    group = current.group,
+    callback = function()
+      focused = true
+      vim.schedule(function() if session == current then M.refresh() end end)
+    end,
+  })
+
   current.timer = assert(vim.uv.new_timer())
-  current.timer:start(1500, 1500, vim.schedule_wrap(function()
-    if session ~= current then return end
-    local refreshed, err = pcall(M.refresh)
-    if not refreshed then current.timer:stop(); notify(err) end
-  end))
+  current.timer:start(1500, 1500, vim.schedule_wrap(poll))
 end
 
 return M

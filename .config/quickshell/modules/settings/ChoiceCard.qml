@@ -32,7 +32,7 @@ AbstractButton {
         RowLayout {
             Layout.fillWidth: true
             ThemeText { Layout.fillWidth: true; text: root.option.label; textRole: "label"; font.pixelSize: 14; elide: Text.ElideRight }
-            GlyphIcon { glyph: root.selected ? "" : ""; size: 15; color: root.selected ? Theme.primaryInk : Theme.surfaceVariantText }
+            GlyphIcon { glyph: root.selected ? Icons.radioOn : Icons.circle; size: 15; color: root.selected ? Theme.primaryInk : Theme.surfaceVariantText }
         }
         ChoicePreview { Layout.fillWidth: true; Layout.preferredHeight: 40; category: root.category; variant: root.option.key }
     }

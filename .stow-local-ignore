@@ -5,6 +5,8 @@ README\.md
 install\.sh
 ^/tests
 ^/scripts
+^/system
+^/tools
 ^/tool-settings
 ^/\.agents
 ^/\.gemini

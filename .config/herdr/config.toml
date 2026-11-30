@@ -1,6 +1,6 @@
 onboarding = false
 
-# Inherit Kitty's wallpaper-generated ANSI palette (Pywal or Matugen).
+# Inherit the host terminal's wallpaper-generated ANSI palette (Wallust).
 [theme]
 name = "terminal"
 auto_switch = false
@@ -13,9 +13,9 @@ panel_bg = "reset"
 sidebar_bg = "reset"
 surface0 = "reset"
 surface_dim = "reset"
-active_row_bg = "#474e61"
-selection_bg = "#474e61"
-accent = "#474e61"
+active_row_bg = "#375b52"
+selection_bg = "#375b52"
+accent = "#375b52"
 # END managed wallpaper surfaces
 # Herdr also uses accent for other UI highlights.
 
@@ -61,3 +61,6 @@ command = '"$HOME/.local/bin/herdr-control" workspace-up'
 confirm_close = false
 prompt_new_tab_name = false
 prompt_new_workspace_name = false
+
+[ui.toast]
+delivery = "system"

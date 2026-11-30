@@ -14,19 +14,26 @@ return {
     opts = {
       options = {
         theme = function()
-          local theme = require("lualine.themes.auto")
-          local tree = vim.api.nvim_get_hl(0, { name = "NvimTreeNormal", link = false })
-          local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
-          for _, sections in pairs(theme) do
-            for section, hl in pairs(sections) do
-              hl.bg = string.format("#%06x", tree.bg)
-              -- The mode label normally has dark text on a bright background.
-              if section == "a" then
-                hl.fg = string.format("#%06x", normal.fg)
-              end
-            end
+          local function hex(name, attr)
+            local hl = vim.api.nvim_get_hl(0, { name = name, link = false })
+            return hl[attr] and string.format("#%06x", hl[attr]) or nil
           end
-          return theme
+          local bg = hex("NvimTreeNormal", "bg") or hex("StatusLine", "bg")
+          local fg = hex("Normal", "fg")
+          local muted = hex("Comment", "fg") or fg
+          local section_a = { fg = fg, bg = bg, gui = "bold" }
+          local section_bc = { fg = fg, bg = bg }
+          local mode = { a = section_a, b = section_bc, c = section_bc }
+          local inactive = { a = { fg = muted, bg = bg }, b = { fg = muted, bg = bg }, c = { fg = muted, bg = bg } }
+          return {
+            normal = mode,
+            insert = mode,
+            visual = mode,
+            replace = mode,
+            command = mode,
+            terminal = mode,
+            inactive = inactive,
+          }
         end,
         globalstatus = true,
         icons_enabled = false, -- Avoid unsupported font glyphs in the bottom bar.

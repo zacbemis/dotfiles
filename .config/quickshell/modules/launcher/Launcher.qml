@@ -43,6 +43,9 @@ Scope {
     }
     Loader {
         id: view
+        active: UiState.active === "launcher"
+            || Boolean(UiState.navigationHost && UiState.navigationHost.visible
+                && UiState.navigationHost.page && UiState.navigationHost.page.route === "launcher")
         sourceComponent: FeatureSettings.launcher === "grid" ? grid : list
     }
     Component { id: list; ListPicker {} }

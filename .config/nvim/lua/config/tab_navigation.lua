@@ -100,8 +100,12 @@ function M.enter()
   if not target_win then
     return
   end
+  local normal_wins = 0
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    if api.nvim_win_get_config(win).relative == "" then normal_wins = normal_wins + 1 end
+  end
   if vim.bo[api.nvim_win_get_buf(target_win)].filetype == "NvimTree"
-    and #api.nvim_tabpage_list_wins(0) == 1 then
+    and normal_wins == 1 then
     _G.nvim_bufferline()
     local bufferline = require("bufferline")
     local elements = bufferline.get_elements().elements

@@ -21,7 +21,8 @@ Singleton {
         fileRows = [];
         fileError = "";
         if (fileQuery.running) fileQuery.running = false;
-        fileDelay.restart();
+        if (mode === "files") fileDelay.restart();
+        else fileDelay.stop();
     }
     readonly property string mode: query.startsWith(">") ? "run"
         : query.startsWith("/") || query.startsWith("~/") ? "files"
@@ -81,20 +82,26 @@ Singleton {
     function usageFor(entry): int {
         return localUsage[String(entry.id || "")] || 0;
     }
+    readonly property var indexedApps: {
+        const result = [];
+        for (const entry of DesktopEntries.applications.values) {
+            const categories = entry.categories || [];
+            if (entry.noDisplay || !entry.name || categories.includes("X-XFCE") || categories.includes("X-Xfce-Toplevel")) continue;
+            const text = [entry.name, entry.genericName, entry.execString, ...(entry.keywords || []), ...categories].join(" ");
+            result.push({entry: entry, normName: normalized(entry.name), haystack: normalized(text)});
+        }
+        return result;
+    }
     readonly property var apps: {
         const q = mode === "apps" ? normalized(query.trim()) : "";
         const terms = q.split(/\s+/).filter(Boolean);
-        return [...DesktopEntries.applications.values].filter(entry => {
-            const categories = entry.categories || [];
-            if (entry.noDisplay || !entry.name || categories.includes("X-XFCE") || categories.includes("X-Xfce-Toplevel")) return false;
-            const text = [entry.name, entry.genericName, entry.execString, ...(entry.keywords || []), ...categories].join(" ");
-            const haystack = normalized(text);
-            return terms.every(term => haystack.includes(term));
-        }).sort((a, b) => {
-            if (FeatureSettings.launcher === "grid" && !q && pins.includes(a.id) !== pins.includes(b.id)) return pins.includes(a.id) ? -1 : 1;
-            const as = q && normalized(a.name).startsWith(q), bs = q && normalized(b.name).startsWith(q);
-            return as !== bs ? (as ? -1 : 1) : usageFor(b) - usageFor(a) || a.name.localeCompare(b.name);
-        });
+        const gridUnfiltered = FeatureSettings.launcher === "grid" && !q;
+        const pinSet = gridUnfiltered ? new Set(pins) : null;
+        return indexedApps.filter(item => terms.every(term => item.haystack.includes(term))).sort((a, b) => {
+            if (pinSet && pinSet.has(a.entry.id) !== pinSet.has(b.entry.id)) return pinSet.has(a.entry.id) ? -1 : 1;
+            const as = q && a.normName.startsWith(q), bs = q && b.normName.startsWith(q);
+            return as !== bs ? (as ? -1 : 1) : usageFor(b.entry) - usageFor(a.entry) || a.entry.name.localeCompare(b.entry.name);
+        }).map(item => item.entry);
     }
     property var emoji: []
     FileView {
@@ -116,7 +123,8 @@ Singleton {
         const q = query.slice(1).trim();
         if (mode === "files") return fileRows;
         if (mode === "run") {
-            const choices = [...new Set([...runHistory, ...commands])].filter(command => normalized(command).startsWith(normalized(q)));
+            const nq = normalized(q);
+            const choices = [...new Set([...runHistory, ...commands])].filter(command => normalized(command).startsWith(nq));
             if (q && !choices.includes(q)) choices.unshift(q);
             return choices.slice(0, 100).map(command => ({key: "run:" + command, kind: "run", name: command,
                 detail: "Run command · execution only on Enter/click", value: command, icon: "utilities-terminal"}));
@@ -127,9 +135,12 @@ Singleton {
         }
         if (mode === "web") return q ? [{key: "web", kind: "web", name: "Search DuckDuckGo: " + q,
             detail: "Opens your browser only when activated", value: q, icon: "web-browser"}] : [];
-        if (mode === "emoji") return emoji.filter(e => [e.description, ...(e.aliases || []), ...(e.tags || [])]
-            .join(" ").toLowerCase().includes(q.toLowerCase())).slice(0, 80).map(e => ({key: "emoji:" + e.emoji,
-                kind: "emoji", name: e.emoji + "  " + e.description, detail: "Enter to copy", value: e.emoji, icon: ""}));
+        if (mode === "emoji") {
+            const lq = q.toLowerCase();
+            return emoji.filter(e => [e.description, ...(e.aliases || []), ...(e.tags || [])]
+                .join(" ").toLowerCase().includes(lq)).slice(0, 80).map(e => ({key: "emoji:" + e.emoji,
+                    kind: "emoji", name: e.emoji + "  " + e.description, detail: "Enter to copy", value: e.emoji, icon: ""}));
+        }
         return apps.map(entry => ({key: entry.id, kind: "app", name: entry.name,
             detail: entry.genericName || "", icon: entry.icon || "", entry: entry}));
     }
@@ -146,7 +157,7 @@ Singleton {
         const row = rows[index];
         if (!row) return;
         if (row.kind === "app") {
-            if (row.entry.runInTerminal) Quickshell.execDetached(["kitty", "--directory", row.entry.workingDirectory || home, "-e", ...row.entry.command]);
+            if (row.entry.runInTerminal) Quickshell.execDetached(["alacritty", "--working-directory", row.entry.workingDirectory || home, "-e", ...row.entry.command]);
             else row.entry.execute();
             const scores = Object.assign({}, localUsage);
             scores[row.entry.id] = (scores[row.entry.id] || 0) + 1;

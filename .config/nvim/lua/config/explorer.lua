@@ -1,6 +1,21 @@
 local M = {}
 local location = require("config.explorer_state")
 
+local function normal_windows(tab)
+  local list = tab == nil and vim.api.nvim_list_wins() or vim.api.nvim_tabpage_list_wins(tab)
+  local wins = {}
+  for _, win in ipairs(list) do
+    if vim.api.nvim_win_get_config(win).relative == "" then
+      wins[#wins + 1] = win
+    end
+  end
+  return wins
+end
+
+local function normalize_path(path)
+  return vim.uv.fs_realpath(path) or vim.fs.normalize(vim.fn.fnamemodify(path, ":p"))
+end
+
 local function empty_buffer(buf)
   return vim.api.nvim_buf_is_valid(buf)
     and vim.api.nvim_buf_get_name(buf) == ""
@@ -10,11 +25,32 @@ local function empty_buffer(buf)
     and vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "" })
 end
 
-local function open_in_place(buf, path)
-  M.open({ current_window = true, path = path })
-  -- Remove only the unused placeholder, never unsaved text.
-  if vim.api.nvim_get_current_buf() ~= buf and empty_buffer(buf) then
+local function directory_buffer(buf, dir)
+  if not (vim.api.nvim_buf_is_valid(buf)
+    and not vim.bo[buf].modified
+    and vim.bo[buf].buftype == ""
+    and vim.bo[buf].filetype == ""
+    and vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "" })) then
+    return false
+  end
+  local name = vim.api.nvim_buf_get_name(buf)
+  return name ~= "" and vim.fn.isdirectory(name) == 1 and normalize_path(name) == dir
+end
+
+local function open_in_place(buf, path, replace_buf)
+  local was_listed = vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted
+  -- Unlist the placeholder before nvim-tree draws so bufferline never flashes [No Name].
+  if was_listed then vim.bo[buf].buflisted = false end
+  local ok, err = pcall(M.open, { current_window = true, path = path })
+  if not ok then
+    if was_listed and vim.api.nvim_buf_is_valid(buf) then vim.bo[buf].buflisted = true end
+    error(err, 0)
+  end
+  -- Remove only the unused placeholder (or startup directory buffer), never unsaved text.
+  if vim.api.nvim_get_current_buf() ~= buf and (replace_buf or empty_buffer(buf)) then
     vim.api.nvim_buf_delete(buf, { force = false })
+  elseif was_listed and vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype ~= "NvimTree" then
+    vim.bo[buf].buflisted = true
   end
 end
 
@@ -37,6 +73,18 @@ function M.open(opts)
   location.remember()
 end
 
+function M.open_file(node)
+  local api = require("nvim-tree.api")
+  -- replace_tree_buffer abandons the tree window without saving its
+  -- cursor. Capture the selected path before opening the file.
+  location.remember()
+  if #normal_windows(0) == 1 then
+    api.node.open.replace_tree_buffer(node)
+  else
+    api.node.open.edit(node)
+  end
+end
+
 function M.open_workspace_tab(path)
   require("nvim-tree.api")
   vim.cmd.tabnew()
@@ -46,13 +94,12 @@ end
 
 function M.toggle()
   local api = require("nvim-tree.api")
-  local wins = vim.api.nvim_tabpage_list_wins(0)
+  local wins = normal_windows(0)
   if api.tree.is_visible() then
     -- Closing a lone tree would make Neovim invent an empty editor buffer.
     -- Only hide the tree when there is another real window to return to.
     for _, win in ipairs(wins) do
-      if vim.api.nvim_win_get_config(win).relative == ""
-        and vim.bo[vim.api.nvim_win_get_buf(win)].filetype ~= "NvimTree" then
+      if vim.bo[vim.api.nvim_win_get_buf(win)].filetype ~= "NvimTree" then
         location.remember()
         api.tree.toggle()
         return
@@ -73,7 +120,7 @@ end
 
 local function after_last_file()
   if vim.v.exiting ~= vim.NIL or vim.fn.getcmdwintype() ~= "" then return end
-  local wins = vim.api.nvim_tabpage_list_wins(0)
+  local wins = normal_windows(0)
   local target, buf
   for _, win in ipairs(wins) do
     local candidate = vim.api.nvim_win_get_buf(win)
@@ -92,7 +139,7 @@ local function after_last_file()
   -- Don't disturb a placeholder shared with another tab's layout.
   for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
     if tab ~= vim.api.nvim_get_current_tabpage() then
-      for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+      for _, win in ipairs(normal_windows(tab)) do
         if vim.api.nvim_win_get_buf(win) == buf then return end
       end
     end
@@ -106,7 +153,7 @@ local function after_last_file()
   end
   if not vim.api.nvim_win_is_valid(target) then return end
   vim.api.nvim_set_current_win(target)
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+  for _, win in ipairs(normal_windows(0)) do
     if win ~= target and vim.api.nvim_win_get_buf(win) == buf then
       vim.api.nvim_win_close(win, false)
     end
@@ -121,9 +168,10 @@ function M.setup_branches()
   local padding = require("nvim-tree.renderer.components.padding")
   if padding.dotfiles_branches then return end
   padding.dotfiles_branches = true
+  local config = require("nvim-tree.config")
   local original = padding.get_indent_markers
   padding.get_indent_markers = function(depth, idx, count, node, markers, early_stop)
-    local renderer = require("nvim-tree.config").g.renderer
+    local renderer = config.g.renderer
     if not renderer.indent_markers.enable then
       return original(depth, idx, count, node, markers, early_stop)
     end
@@ -156,13 +204,21 @@ function M.setup()
     group = group,
     once = true,
     callback = function()
-      vim.schedule(function()
-        -- Leave explicit files, stdin, sessions, and startup layouts alone.
-        if reading_stdin or vim.fn.argc() ~= 0 or vim.v.this_session ~= ""
-          or #vim.api.nvim_list_wins() ~= 1 then return end
-        local buf = vim.api.nvim_get_current_buf()
+      -- Leave explicit files, stdin, sessions, and multi-window layouts alone.
+      if reading_stdin or vim.v.this_session ~= "" or #normal_windows() ~= 1 then return end
+      local argc = vim.fn.argc()
+      local buf = vim.api.nvim_get_current_buf()
+      if argc == 0 then
         if empty_buffer(buf) then open_in_place(buf) end
-      end)
+      elseif argc == 1 then
+        local arg = vim.fn.argv(0)
+        if vim.fn.isdirectory(arg) == 1 then
+          local dir = normalize_path(arg)
+          if directory_buffer(buf, dir) or empty_buffer(buf) then
+            open_in_place(buf, dir, true)
+          end
+        end
+      end
     end,
   })
   vim.api.nvim_create_autocmd("BufDelete", {

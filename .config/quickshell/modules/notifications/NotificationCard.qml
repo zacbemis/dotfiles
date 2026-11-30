@@ -73,7 +73,7 @@ Rectangle {
                 font.pixelSize: 10
             }
             ThemeButton {
-                text: "󰆴"
+                text: Icons.trash
                 iconOnly: true
                 surfaceColor: root.color
                 tooltip: "Dismiss"
@@ -98,10 +98,11 @@ Rectangle {
                     source: root.iconSource(root.details.appIcon)
                     sourceSize { width: Theme.notificationIconSize; height: Theme.notificationIconSize }
                     fillMode: Image.PreserveAspectFit
+                    asynchronous: true
                 }
                 GlyphIcon {
                     anchors.centerIn: parent
-                    glyph: "󰂚"
+                    glyph: Icons.bell
                     font.pixelSize: Theme.notificationIconSize
                     color: Theme.primaryInk
                     visible: appIcon.status !== Image.Ready

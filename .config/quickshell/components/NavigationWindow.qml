@@ -72,9 +72,10 @@ PanelWindow {
         Keys.onEscapePressed: UiState.close("")
         Rectangle {
             anchors.fill: parent
-            radius: 14
+            radius: LayoutMetrics.rounding
             color: Theme.background
             border.color: Theme.outlineVariant
+            border.width: LayoutMetrics.borderWidth
             MouseArea { anchors.fill: parent }
         }
         PanelTabs { id: tabs; x: 16; y: 16; width: Math.max(0, parent.width - 32); height: 32 }

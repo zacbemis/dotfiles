@@ -76,7 +76,7 @@ PickerWindow {
                             asynchronous: true
                             fillMode: Image.PreserveAspectFit
                         }
-                        GlyphIcon { anchors.centerIn: parent; glyph: "󰀻"; size: 40; color: tile.selected ? Theme.pickerSelectedText : Theme.primaryInk; visible: image.status !== Image.Ready }
+                        GlyphIcon { anchors.centerIn: parent; glyph: Icons.apps; size: 40; color: tile.selected ? Theme.pickerSelectedText : Theme.primaryInk; visible: image.status !== Image.Ready }
                     }
                     ThemeText {
                         Layout.fillWidth: true
@@ -90,7 +90,7 @@ PickerWindow {
                         elide: Text.ElideRight
                     }
                 }
-                GlyphIcon { anchors { top: parent.top; right: parent.right; margins: 5 } glyph: "󰐃"; size: 12; color: tile.selected ? Theme.pickerSelectedText : Theme.primaryInk; visible: LauncherData.pins.includes(tile.modelData.key) }
+                GlyphIcon { anchors { top: parent.top; right: parent.right; margins: 5 } glyph: Icons.pin; size: 12; color: tile.selected ? Theme.pickerSelectedText : Theme.primaryInk; visible: LauncherData.pins.includes(tile.modelData.key) }
                 MouseArea {
                     id: mouse
                     anchors.fill: parent

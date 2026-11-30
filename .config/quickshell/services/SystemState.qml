@@ -34,17 +34,17 @@ Singleton {
             || Boolean(properties["api.bluez5.address"]);
     }
     readonly property string volumeIcon: {
-        if (root.muted) return "";
+        if (root.muted) return Icons.speakerSlash;
         const description = (root.audioSink && root.audioSink.description || "").toLowerCase();
-        const icon = description.includes("headphone") ? ""
-                   : root.volumePercent < 33 ? ""
-                   : root.volumePercent < 66 ? "" : "";
-        return icon + (root.bluetoothAudio ? "" : "");
+        const icon = description.includes("headphone") ? Icons.headphones
+                   : root.volumePercent < 33 ? Icons.speakerNone
+                   : root.volumePercent < 66 ? Icons.speakerLow : Icons.speakerHigh;
+        return icon + (root.bluetoothAudio ? Icons.bluetooth : "");
     }
 
     readonly property int brightnessPercent: BrightnessService.percent
     readonly property bool brightnessAvailable: BrightnessService.available
-    readonly property string brightnessIcon: brightnessPercent <= 33 ? "󰃞" : brightnessPercent <= 66 ? "󰃟" : "󰃠"
+    readonly property string brightnessIcon: brightnessPercent <= 33 ? Icons.sunHorizon : brightnessPercent <= 66 ? Icons.sunDim : Icons.sun
 
     readonly property bool batteryAvailable: Boolean(root.battery && root.battery.ready && root.battery.isPresent)
     readonly property int batteryPercent: batteryAvailable
@@ -56,11 +56,11 @@ Singleton {
     readonly property string batteryStatus: batteryCharging ? "Charging" : batteryFull ? "Fully charged" : batteryPlugged ? "Plugged in" : "On battery"
     readonly property color batteryWarning: Theme.primaryFixed
     readonly property string batteryIcon: {
-        if (root.batteryPercent <= 10) return "";
-        if (root.batteryPercent <= 25) return "";
-        if (root.batteryPercent <= 45) return "";
-        if (root.batteryPercent <= 70) return "";
-        return "";
+        if (root.batteryPercent <= 10) return Icons.batteryEmpty;
+        if (root.batteryPercent <= 25) return Icons.batteryLow;
+        if (root.batteryPercent <= 45) return Icons.batteryMedium;
+        if (root.batteryPercent <= 70) return Icons.batteryHigh;
+        return Icons.batteryFull;
     }
 
     function indicator(kind) {

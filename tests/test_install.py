@@ -29,32 +29,23 @@ if name == "id":
 elif name == "getent":
     shell = pathlib.Path(os.environ["SHELL_STATE"]).read_text().strip()
     print(f"fixture:x:1000:1000::{home}:{shell}")
-elif name == "yay":
-    sys.exit(int(os.environ.get("YAY_FAIL", "0")))
+elif name in {"paru", "yay"}:
+    sys.exit(int(os.environ.get("AUR_FAIL", "0")))
+elif name == "pacman":
+    if args == ["-Si", "paru"]:
+        sys.exit(0 if os.environ.get("PACMAN_HAS_PARU") else 1)
 elif name == "sudo":
-    if not args or args[0] not in {"pacman", "systemctl"}:
+    if not args or args[0] not in {"pacman", "systemctl", "install"}:
         raise SystemExit("Unexpected privileged command")
+    if args[:1] == ["pacman"] and "paru" in args:
+        (bin / "paru").symlink_to(pathlib.Path(__file__).resolve())
 elif name == "git":
-    assert args[:2] == ["clone", "--depth=1"] or args[0] == "clone", args
+    assert args[0] == "clone", args
     pathlib.Path(args[-1]).mkdir(parents=True)
 elif name == "makepkg":
     if os.environ.get("MAKEPKG_FAIL"):
         raise SystemExit(1)
-    (bin / "yay").symlink_to(pathlib.Path(__file__).resolve())
-elif name == "curl":
-    if os.environ.get("CURL_FAIL"):
-        raise SystemExit(22)
-    print(''' + repr('''printf '%s:%s:%s\n' "${RUNZSH:-}" "${KEEP_ZSHRC:-}" "${CHSH:-}" > "$OMZ_FLAGS"
-mkdir -p "$HOME/.oh-my-zsh"
-if [ ! -f "$HOME/.zshrc" ]; then printf '# generated Oh My Zsh settings\n' > "$HOME/.zshrc"; fi
-''') + r''')
-elif name == "bash":
-    assert args == ["-c", "source /usr/share/nvm/init-nvm.sh"], args
-    directory = pathlib.Path(os.environ["NVM_DIR"])
-    directory.mkdir(parents=True, exist_ok=True)
-    for script in ("nvm.sh", "nvm-exec"):
-        path = directory / script
-        if not path.exists(): path.write_text("fixture loader")
+    (bin / "paru").symlink_to(pathlib.Path(__file__).resolve())
 elif name == "gsettings":
     if args == ["list-schemas"]:
         # More than a pipe buffer: grep -q would exit early and break pipefail.
@@ -65,12 +56,9 @@ elif name == "gsettings":
     elif os.environ.get("GSETTINGS_FAIL"):
         raise SystemExit(1)
 elif name == "chsh":
-    assert args == ["-s", str(bin / "zsh")], args
-    pathlib.Path(os.environ["SHELL_STATE"]).write_text(str(bin / "zsh"))
-elif name == "systemctl":
-    if args and args[0] == "is-enabled": raise SystemExit(0)
-    if args and args[0] == "is-active": raise SystemExit(1)
-elif name not in {"pacman", "zsh"}:
+    assert args == ["-s", str(bin / "fish")], args
+    pathlib.Path(os.environ["SHELL_STATE"]).write_text(str(bin / "fish"))
+elif name not in {"fish"}:
     raise SystemExit("Unexpected mock command: " + name)
 '''
 
@@ -90,9 +78,13 @@ class InstallerFlow(unittest.TestCase):
         shutil.copy2(ROOT / ".stow-local-ignore", self.repo / ".stow-local-ignore")
         (self.repo / "scripts").mkdir()
         shutil.copy2(ROOT / "scripts/tool-settings.py", self.repo / "scripts/tool-settings.py")
-        shutil.copy2(ROOT / "scripts/setup-ssh-keyring.sh", self.repo / "scripts/setup-ssh-keyring.sh")
-        files = {".bashrc": "# repository bashrc\n", ".bash_profile": "# repository login\n",
-                 ".zshrc": "# repository zshrc\n", ".claude/settings.json": '{"model":"fixture"}\n'}
+        (self.repo / "system/etc/ly").mkdir(parents=True)
+        shutil.copy2(ROOT / "system/etc/ly/config.ini", self.repo / "system/etc/ly/config.ini")
+        shutil.copy2(ROOT / "system/etc/ly/startup.sh", self.repo / "system/etc/ly/startup.sh")
+        files = {
+            ".config/fish/config.fish": "# repository fish config\n",
+            ".pi/agent/settings.json": '{"theme":"dark"}\n',
+        }
         for name, data in files.items():
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -103,10 +95,11 @@ class InstallerFlow(unittest.TestCase):
         (self.repo / ".config/demo/settings.conf").write_text("repository settings\n")
         (self.repo / ".config/hypr").mkdir()
         shutil.copy2(ROOT / ".config/hypr/hyprlock.conf", self.repo / ".config/hypr/hyprlock.conf")
-        (self.home / ".bashrc").write_text("# Arch skeleton bashrc\n")
-        (self.home / ".bash_profile").write_text("# Arch skeleton profile\n")
-        self.private = self.home / ".claude/.credentials.json"
-        self.private.parent.mkdir()
+        fish_cfg = self.home / ".config/fish/config.fish"
+        fish_cfg.parent.mkdir(parents=True)
+        fish_cfg.write_text("# local fish config\n")
+        self.private = self.home / ".pi/agent/auth.json"
+        self.private.parent.mkdir(parents=True)
         self.private.write_text("local-only-auth")
         self.log = self.root / "commands.jsonl"
         self.state = self.root / "login-shell"
@@ -114,7 +107,7 @@ class InstallerFlow(unittest.TestCase):
         driver = self.root / "mock-command.py"
         driver.write_text(MOCK)
         driver.chmod(0o755)
-        for name in ("id", "getent", "yay", "sudo", "pacman", "git", "curl", "makepkg", "bash", "gsettings", "chsh", "systemctl", "zsh"):
+        for name in ("id", "getent", "paru", "sudo", "pacman", "git", "makepkg", "gsettings", "chsh", "fish"):
             (self.bin / name).symlink_to(driver)
         for name in ("mkdir", "rm", "mv", "mktemp", "dirname", "grep", "sh", "python3", "stow"):
             executable = shutil.which(name)
@@ -122,9 +115,9 @@ class InstallerFlow(unittest.TestCase):
             (self.bin / name).symlink_to(executable)
         self.env = dict(os.environ, HOME=str(self.home), PATH=str(self.bin),
                         TMPDIR=str(self.root / "tmp"), SHELL="/bin/bash", INSTALL_LOG=str(self.log),
-                        MOCK_BIN=str(self.bin), SHELL_STATE=str(self.state), OMZ_FLAGS=str(self.root / "omz-flags"),
+                        MOCK_BIN=str(self.bin), SHELL_STATE=str(self.state),
                         XDG_STATE_HOME=str(self.home / ".local/state"), XDG_CONFIG_HOME=str(self.home / ".config"))
-        for key in ("BASH_ENV", "ENV", "ZSH", "ZSH_CUSTOM", "NVM_DIR", "NVM_BIN", "NVM_INC"):
+        for key in ("BASH_ENV", "ENV"):
             self.env.pop(key, None)
 
     def run_installer(self, *arguments, **overrides):
@@ -139,7 +132,7 @@ class InstallerFlow(unittest.TestCase):
     def assert_success(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.private.read_text(), "local-only-auth")
-        for name in (".bashrc", ".bash_profile", ".zshrc", ".claude/settings.json", ".config/demo/settings.conf"):
+        for name in (".config/fish/config.fish", ".pi/agent/settings.json", ".config/demo/settings.conf"):
             path = self.home / name
             self.assertTrue(path.is_symlink(), name)
             self.assertFalse(os.path.isabs(os.readlink(path)), name)
@@ -148,7 +141,6 @@ class InstallerFlow(unittest.TestCase):
     def test_fresh_home_defaults_are_backed_up_then_stowed(self):
         result = self.run_installer()
         self.assert_success(result)
-        self.assertEqual((self.root / "omz-flags").read_text().strip(), "no:yes:no")
         palette = self.home / ".config/hypr/colors/colors.conf"
         self.assertIn("$primary = rgba(", palette.read_text())
         self.assertIn("$inverse_primary = rgba(", palette.read_text())
@@ -161,50 +153,50 @@ class InstallerFlow(unittest.TestCase):
             self.assertNotIn("Config error", output)
             self.assertNotIn("Config has errors", output)
             self.assertIn("Couldn't connect to a wayland compositor", output)
-        backups = list((self.home / ".local/state/dotfiles-tool-settings").glob("*/.bashrc"))
+        backups = list((self.home / ".local/state/dotfiles-tool-settings").glob("*/.config/fish/config.fish"))
         self.assertEqual(len(backups), 1)
-        self.assertEqual(backups[0].read_text(), "# Arch skeleton bashrc\n")
-        installed = {package for call in self.calls("yay") for package in call["args"]}
-        self.assertTrue({"base-devel", "curl", "git", "github-cli", "playerctl", "quickshell", "helium-browser-bin", "xdg-desktop-portal-gtk",
-                         "openssh", "gcr-4", "gnome-keyring", "seahorse"}.issubset(installed))
+        self.assertEqual(backups[0].read_text(), "# local fish config\n")
+        installed = {package for call in self.calls("paru") for package in call["args"]}
+        self.assertTrue({"base-devel", "curl", "git", "alacritty", "fish", "wallust", "hyprsunset",
+                         "hyprpolkitagent", "ly", "herdr-bin", "mactahoe-icon-theme", "ttf-phosphor-icons",
+                         "fnm", "rustup", "playerctl", "quickshell", "helium-browser-bin",
+                         "xdg-desktop-portal-gtk", "openssh"}.issubset(installed))
         self.assertNotIn("waybar", installed)
-        self.assertIn(["--user", "disable", "ssh-agent.socket", "ssh-agent.service"],
-                      [row["args"] for row in self.calls("systemctl")])
-        self.assertIn(["--user", "enable", "--now", "gnome-keyring-daemon.socket", "gcr-ssh-agent.socket"],
-                      [row["args"] for row in self.calls("systemctl")])
-        self.assertEqual(len(self.calls("gsettings")), 3, "Schema probe must drain its producer and apply both fonts")
+        self.assertEqual(len(self.calls("gsettings")), 8, "Schema probe must drain its producer and apply theme/font keys")
         self.assertEqual([row["args"] for row in self.calls("sudo")],
-                         [["systemctl", "enable", "--now", "NetworkManager"], ["systemctl", "enable", "--now", "bluetooth"]])
+                         [["systemctl", "enable", "--now", "NetworkManager"],
+                          ["systemctl", "enable", "--now", "bluetooth"],
+                          ["install", "-Dm644", str(self.repo / "system/etc/ly/config.ini"), "/etc/ly/config.ini"],
+                          ["install", "-Dm755", str(self.repo / "system/etc/ly/startup.sh"), "/etc/ly/startup.sh"],
+                          ["systemctl", "disable", "getty@tty1.service"],
+                          ["systemctl", "enable", "ly@tty1.service"]])
 
-    def test_repeat_run_keeps_checkout_and_does_not_reclone_or_repeat_chsh(self):
+    def test_repeat_run_keeps_checkout_and_does_not_repeat_chsh(self):
         self.assert_success(self.run_installer())
-        first_clones = len(self.calls("git"))
         self.assert_success(self.run_installer())
-        self.assertEqual(len(self.calls("git")), first_clones)
         self.assertEqual(len(self.calls("chsh")), 1, "Read the actual login shell, not stale SHELL")
-        self.assertEqual((self.repo / ".bashrc").read_text(), "# repository bashrc\n")
+        self.assertEqual((self.repo / ".config/fish/config.fish").read_text(), "# repository fish config\n")
 
-    def test_missing_yay_is_built_and_temporary_build_is_removed(self):
-        (self.bin / "yay").unlink()
+    def test_missing_paru_installs_from_cachyos_repo_when_available(self):
+        (self.bin / "paru").unlink()
+        self.assert_success(self.run_installer(PACMAN_HAS_PARU="1"))
+        self.assertEqual(self.calls("sudo")[0]["args"], ["pacman", "-S", "--needed", "--noconfirm", "paru"])
+        self.assertEqual(self.calls("makepkg"), [])
+
+    def test_missing_paru_is_bootstrapped_from_aur_when_absent_from_repo(self):
+        (self.bin / "paru").unlink()
         self.assert_success(self.run_installer())
         self.assertEqual(self.calls("sudo")[0]["args"], ["pacman", "-S", "--needed", "--noconfirm", "base-devel", "git"])
         self.assertEqual(len(self.calls("makepkg")), 1)
         self.assertEqual(list((self.root / "tmp").iterdir()), [])
 
-    def test_failed_yay_build_cleans_up_and_stops(self):
-        (self.bin / "yay").unlink()
+    def test_failed_paru_build_cleans_up_and_stops(self):
+        (self.bin / "paru").unlink()
         result = self.run_installer(MAKEPKG_FAIL="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(list((self.root / "tmp").iterdir()), [])
-        self.assertFalse((self.home / ".bashrc").is_symlink())
+        self.assertFalse((self.home / ".config/fish/config.fish").is_symlink())
         self.assertEqual(self.private.read_text(), "local-only-auth")
-
-    def test_failed_oh_my_zsh_download_does_not_continue_with_an_empty_script(self):
-        result = self.run_installer(CURL_FAIL="1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.home / ".oh-my-zsh").exists())
-        self.assertFalse((self.home / ".bashrc").is_symlink())
-        self.assertEqual(self.calls("chsh"), [])
 
     def test_unreviewed_desktop_conflict_is_not_adopted_or_overwritten(self):
         path = self.home / ".config/demo/settings.conf"
@@ -221,27 +213,26 @@ class InstallerFlow(unittest.TestCase):
         result = self.run_installer(MOCK_UID="0")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("normal user", result.stdout)
-        self.assertEqual(self.calls("yay"), [])
+        self.assertEqual(self.calls("paru"), [])
         self.assertEqual(self.calls("sudo"), [])
         (self.bin / "pacman").unlink()
         result = self.run_installer()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Arch Linux", result.stdout)
-        self.assertEqual(self.calls("yay"), [])
+        self.assertEqual(self.calls("paru"), [])
 
     def test_missing_graphical_settings_bus_warns_without_aborting_install(self):
         result = self.run_installer(GSETTINGS_FAIL="1")
         self.assert_success(result)
-        self.assertIn("Could not apply GTK/portal font preferences", result.stdout)
+        self.assertIn("Could not apply GTK/portal preferences", result.stdout)
         self.assertEqual(len(self.calls("chsh")), 1)
 
     def test_package_install_failure_stops_before_config_changes(self):
-        result = self.run_installer(YAY_FAIL="1")
+        result = self.run_installer(AUR_FAIL="1")
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.home / ".bashrc").is_symlink())
-        self.assertEqual((self.home / ".bashrc").read_text(), "# Arch skeleton bashrc\n")
+        self.assertFalse((self.home / ".config/fish/config.fish").is_symlink())
+        self.assertEqual((self.home / ".config/fish/config.fish").read_text(), "# local fish config\n")
         self.assertEqual(self.private.read_text(), "local-only-auth")
-        self.assertEqual(self.calls("curl"), [])
         self.assertEqual(self.calls("chsh"), [])
 
     def test_existing_palette_and_generator_recovery_state_are_preserved(self):
@@ -250,14 +241,14 @@ class InstallerFlow(unittest.TestCase):
         palette.write_text("existing custom palette\n")
         marker = self.home / ".local/state/hypr/color-generator"
         marker.parent.mkdir(parents=True)
-        marker.write_text("matugen\n")
+        marker.write_text("wallust\n")
         self.assert_success(self.run_installer())
         self.assertEqual(palette.read_text(), "existing custom palette\n")
-        self.assertEqual(marker.read_text(), "matugen\n")
+        self.assertEqual(marker.read_text(), "wallust\n")
         palette.unlink()
         self.assert_success(self.run_installer())
         self.assertFalse(palette.exists(), "Do not mask a saved generator's missing-palette recovery")
-        self.assertEqual(marker.read_text(), "matugen\n")
+        self.assertEqual(marker.read_text(), "wallust\n")
 
     def test_help_and_unsupported_options_never_start_an_install(self):
         result = self.run_installer("--help")
@@ -265,9 +256,9 @@ class InstallerFlow(unittest.TestCase):
         self.assertIn("Usage: ./install.sh", result.stdout)
         result = self.run_installer("--dry-run")
         self.assertEqual(result.returncode, 2)
-        self.assertEqual(self.calls("yay"), [])
+        self.assertEqual(self.calls("paru"), [])
         self.assertEqual(self.calls("sudo"), [])
-        self.assertFalse((self.home / ".bashrc").is_symlink())
+        self.assertFalse((self.home / ".config/fish/config.fish").is_symlink())
 
     def test_unset_shell_environment_is_supported(self):
         self.env.pop("SHELL", None)

@@ -43,4 +43,8 @@ if command -v hyprctl >/dev/null 2>&1 && [[ -S "$runtime/hypr/${HYPRLAND_INSTANC
         >/dev/null 2>&1 || true
 fi
 
+# Use Qt's GTK3 platform theme so Quickshell resolves the active GTK icon theme
+# (e.g. MacTahoe-dark) for notifications, launcher, workspace apps, and tray icons.
+export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-gtk3}"
+
 exec qs -p "$config/shell.qml" "$@"

@@ -66,13 +66,20 @@ end
         self.assert_dialog(initial_title="about:blank - Helium", title="Example login - Helium")
         self.assert_dialog(**{"class": "chromium", "initial_title": "about:blank - Chromium", "title": "Popup"})
 
+    def test_browser_extension_popups_float_without_floating_url_app_windows(self):
+        self.assert_dialog(**{"class": "chrome-oinfdddioengjimcmfahhnhaigmiepin-Default", "title": "Random Extension Title"})
+        self.assert_dialog(**{"class": "brave-nngceckbapebfimnlniiiahkandclblb-Profile 1", "title": "Unlock Vault"})
+        self.assert_dialog(**{"class": "custombrowser-ext", "initial_title": "_crx_oinfdddioengjimcmfahhnhaigmiepin", "title": "Wallet"})
+        self.assert_dialog(**{"class": "firefox", "title": "Extension: (Password Manager) - Mozilla Firefox"})
+        self.assertFalse(self.effects(**{"class": "chrome-music.youtube.com__-Default", "title": "YouTube Music"})["float"])
+
     def test_browser_utilities_float_without_matching_all_browser_windows(self):
         for title in ("Picture in picture", "Picture-in-Picture", "DevTools - fixture", "Developer Tools - fixture"):
             with self.subTest(title=title):
                 self.assert_dialog(title=title)
 
     def test_normal_browser_windows_and_later_page_title_changes_stay_tiled(self):
-        for title in ("New Tab - Helium", "New Tab - Chromium", "Documentation - Helium", "Sign in - Helium"):
+        for title in ("New Tab - Helium", "New Tab - Chromium", "Untitled - Helium", "Documentation - Helium", "Sign in - Helium"):
             with self.subTest(title=title):
                 self.assertFalse(self.effects(title=title)["float"])
         self.assertFalse(self.effects(initial_title="New Tab - Helium", title="Save")["float"])

@@ -2,9 +2,9 @@
 
 ## Coverage
 
-- Installer reruns, backups, failure handling and shell setup.
-- Stow deployment, private-state preservation and filtered tool preferences.
-- Hyprland rules, idle brightness, fonts and wallpaper colors.
+- Installer reruns, backups and failure handling.
+- Stow deployment, managed tool links and private-state preservation.
+- Hyprland rules, idle brightness, Wallust colors and Herdr color sync.
 - Neovim explorer, tabs, quitting, syntax and Git review.
 - Quickshell services, notifications, connectivity, audio, preferences, themes and layout.
 

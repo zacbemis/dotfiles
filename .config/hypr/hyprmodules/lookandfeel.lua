@@ -7,13 +7,10 @@ local palette = require("hyprmodules.colors")
 hl.config({
     general = {
         gaps_in = 4,
-        gaps_out = 8,
-        border_size = 2,
+        gaps_out = 4,
+        border_size = 1,
         col = {
-            active_border = {
-                colors = { palette.primary, palette.secondary },
-                angle = 45,
-            },
+            active_border = palette.outline_variant,
             inactive_border = "rgba(00000000)",
         },
         resize_on_border = false,
@@ -25,13 +22,10 @@ hl.config({
         rounding = 10,
         rounding_power = 2,
         active_opacity = 1.0,
-        inactive_opacity = 0.98,
+        inactive_opacity = 1.0,
 
         shadow = {
             enabled = false,
-            range = 4,
-            render_power = 3,
-            color = "rgba(1a1a1aee)",
         },
 
         blur = {
@@ -41,7 +35,7 @@ hl.config({
             ignore_opacity = true,
             new_optimizations = true,
             special = false,
-            popups = true,
+            popups = false,
             xray = true,
             vibrancy = 0.1696,
         },
@@ -49,6 +43,32 @@ hl.config({
 
     animations = {
         enabled = true,
+    },
+
+    dwindle = {
+        preserve_split = true,
+    },
+
+    layers = {
+        allow_new_top_layers_over_existing_fullscreen = true,
+    },
+
+    render = {
+        direct_scanout = 2,
+    },
+
+    ecosystem = {
+        no_update_news = true,
+        no_donation_nag = true,
+    },
+
+    misc = {
+        force_default_wallpaper = 0,
+        disable_hyprland_logo = true,
+        disable_splash_rendering = true,
+        mouse_move_enables_dpms = true,
+        key_press_enables_dpms = true,
+        vrr = 0,
     },
 })
 
@@ -62,7 +82,7 @@ hl.curve("winIn", {
 })
 hl.curve("liner", {
     type = "bezier",
-    points = { { 1, 1 }, { 1, 1 } },
+    points = { { 0, 0 }, { 1, 1 } },
 })
 hl.curve("md3_decel", {
     type = "bezier",
@@ -78,29 +98,10 @@ hl.curve("easeOutCirc", {
 })
 
 hl.animation({ leaf = "border", enabled = true, speed = 1.6, bezier = "liner" })
-hl.animation({ leaf = "borderangle", enabled = true, speed = 82, bezier = "liner", style = "loop" })
+hl.animation({ leaf = "borderangle", enabled = false })
 hl.animation({ leaf = "windowsIn", enabled = true, speed = 3.2, bezier = "winIn", style = "slide" })
 hl.animation({ leaf = "windowsOut", enabled = true, speed = 2.8, bezier = "easeOutCirc" })
 hl.animation({ leaf = "windowsMove", enabled = true, speed = 3.0, bezier = "wind", style = "slide" })
 hl.animation({ leaf = "fade", enabled = true, speed = 1.8, bezier = "md3_decel" })
 hl.animation({ leaf = "workspaces", enabled = true, speed = 4.0, bezier = "menu_decel", style = "slide" })
 hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 2.3, bezier = "md3_decel", style = "slidefadevert 15%" })
-
-hl.config({
-    dwindle = {
-        preserve_split = true,
-    },
-})
-
-hl.config({
-    master = {
-        new_status = "master",
-    },
-})
-
-hl.config({
-    misc = {
-        force_default_wallpaper = -1,
-        disable_hyprland_logo = false,
-    },
-})

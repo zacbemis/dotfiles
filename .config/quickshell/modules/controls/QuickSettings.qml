@@ -22,15 +22,15 @@ OverlayWindow {
     readonly property var player: (playerIndex >= 0 ? Mpris.players.values[playerIndex] : null)
         || Mpris.players.values.find(p => p.isPlaying) || Mpris.players.values[0] || null
     readonly property var tiles: [
-        {key: "launcher", label: "Applications", glyph: "󰀻"},
-        {key: "wallpaper", label: "Wallpapers", glyph: ""},
-        {key: "notifications", label: "Notifications", glyph: "󰂚"},
-        {key: "audio", label: "Sound", glyph: "󰕾"},
-        {key: "caffeine", label: CaffeineService.pending ? "Caffeine…" : CaffeineService.enabled ? "Caffeine on" : "Caffeine off", glyph: "󰅶"},
-        {key: "media", label: player && player.isPlaying ? "Pause media" : "Play media", glyph: "󰎆"},
-        {key: "network", label: "Network", glyph: "󰤨"},
-        {key: "bluetooth", label: ConnectivityService.ready && !ConnectivityService.bluetooth.enabled ? "Bluetooth off" : "Bluetooth", glyph: ""},
-        {key: "updates", label: UpdateService.summary, glyph: ""}
+        {key: "launcher", label: "Applications", glyph: Icons.apps},
+        {key: "wallpaper", label: "Wallpapers", glyph: Icons.image},
+        {key: "notifications", label: "Notifications", glyph: Icons.bell},
+        {key: "audio", label: "Sound", glyph: Icons.speakerHigh},
+        {key: "caffeine", label: CaffeineService.pending ? "Caffeine…" : CaffeineService.enabled ? "Caffeine on" : "Caffeine off", glyph: Icons.coffee},
+        {key: "media", label: player && player.isPlaying ? "Pause media" : "Play media", glyph: Icons.music},
+        {key: "network", label: "Network", glyph: Icons.wifiHigh},
+        {key: "bluetooth", label: ConnectivityService.ready && !ConnectivityService.bluetooth.enabled ? "Bluetooth off" : "Bluetooth", glyph: Icons.bluetooth},
+        {key: "updates", label: UpdateService.summary, glyph: Icons.refresh}
     ]
     readonly property var visibleTiles: tiles.filter(tile => !["launcher", "wallpaper", "media"].includes(tile.key))
     function syncPage(): void {
@@ -140,9 +140,10 @@ OverlayWindow {
             : root.renderedPage === "audio" ? Math.min(520, Math.max(180, header.implicitHeight + (connectionView.item && typeof connectionView.item.contentHeight === "number" ? connectionView.item.contentHeight : 280) + 34))
             : Math.min(520, header.implicitHeight + (["wifi", "vpn"].includes(root.renderedPage) ? networkTabs.implicitHeight + 10 : 0)
                 + (connectionView.item && typeof connectionView.item.preferredHeightHint === "number" ? connectionView.item.preferredHeightHint : 280) + 34), Math.max(0, parent.height - root.windowInsets.top - root.windowInsets.bottom))
-        radius: 12
+        radius: LayoutMetrics.rounding
         color: Theme.background
         border.color: Theme.outlineVariant
+        border.width: LayoutMetrics.borderWidth
         MouseArea { anchors.fill: parent }
         ColumnLayout {
             anchors.fill: parent
@@ -151,9 +152,9 @@ OverlayWindow {
             RowLayout {
                 id: header
                 Layout.fillWidth: true
-                ControlButton { visible: !root.overview; text: ""; iconOnly: true; tooltip: root.renderedPage === "audio" && ConnectivityService.audioReturn !== "main" ? (ConnectivityService.audioReturn === "bluetooth" ? "Bluetooth" : "Network") : "Quick settings"; onClicked: ConnectivityService.back() }
+                ControlButton { visible: !root.overview; text: Icons.caretLeft; iconOnly: true; tooltip: root.renderedPage === "audio" && ConnectivityService.audioReturn !== "main" ? (ConnectivityService.audioReturn === "bluetooth" ? "Bluetooth" : "Network") : "Quick settings"; onClicked: ConnectivityService.back() }
                 ThemeText { Layout.fillWidth: true; textRole: "title"; text: root.overview ? "Quick settings" : root.renderedPage === "bluetooth" ? "Bluetooth" : root.renderedPage === "audio" ? "Sound" : "Network"; font.pixelSize: 16 }
-                ControlButton { visible: root.overview; text: "󰒓"; iconOnly: true; tooltip: "Customize shell components"; onClicked: ShellProfile.activate("settings") }
+                ControlButton { visible: root.overview; text: Icons.gear; iconOnly: true; tooltip: "Customize shell components"; onClicked: ShellProfile.activate("settings") }
                 ThemeToggle {
                     id: bluetoothSwitch
                     visible: root.renderedPage === "bluetooth"
@@ -208,10 +209,10 @@ OverlayWindow {
                         visible: root.player !== null
                         Layout.fillWidth: true
                         ThemeText { Layout.fillWidth: true; textRole: "display"; text: root.player ? root.player.trackTitle || root.player.identity : ""; font.pixelSize: 12; elide: Text.ElideRight }
-                        ControlButton { text: ""; iconOnly: true; enabled: !!root.player && root.player.canGoPrevious; tooltip: "Previous track"; onClicked: root.player.previous() }
-                        ControlButton { text: root.player && root.player.isPlaying ? "" : ""; iconOnly: true; enabled: !!root.player && root.player.canTogglePlaying; tooltip: "Play / pause"; onClicked: root.player.togglePlaying() }
-                        ControlButton { text: ""; iconOnly: true; enabled: !!root.player && root.player.canGoNext; tooltip: "Next track"; onClicked: root.player.next() }
-                        ControlButton { text: "󰑓"; iconOnly: true; visible: Mpris.players.values.length > 1; tooltip: "Switch player"; onClicked: root.playerIndex = (Mpris.players.values.indexOf(root.player) + 1) % Mpris.players.values.length }
+                        ControlButton { text: Icons.prev; iconOnly: true; enabled: !!root.player && root.player.canGoPrevious; tooltip: "Previous track"; onClicked: root.player.previous() }
+                        ControlButton { text: root.player && root.player.isPlaying ? Icons.pause : Icons.play; iconOnly: true; enabled: !!root.player && root.player.canTogglePlaying; tooltip: "Play / pause"; onClicked: root.player.togglePlaying() }
+                        ControlButton { text: Icons.next; iconOnly: true; enabled: !!root.player && root.player.canGoNext; tooltip: "Next track"; onClicked: root.player.next() }
+                        ControlButton { text: Icons.switchPlayer; iconOnly: true; visible: Mpris.players.values.length > 1; tooltip: "Switch player"; onClicked: root.playerIndex = (Mpris.players.values.indexOf(root.player) + 1) % Mpris.players.values.length }
                     }
                     GridLayout {
                         Layout.fillWidth: true

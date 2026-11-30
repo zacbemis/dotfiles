@@ -69,12 +69,12 @@ Singleton {
     function layoutStatus() { return {outer: LayoutMetrics.outer, inner: LayoutMetrics.inner, windowGap: windowGap, insets: insets(screen)}; }
 
     function show(name): void {
-        if (name !== "") LayoutMetrics.refresh();
         switching = active !== "";
         if (active === "") {
             screenName = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name
                 : (Quickshell.screens[0] ? Quickshell.screens[0].name : "");
         }
+        if (name !== "" && !LayoutMetrics.barFrameFor(screen)) LayoutMetrics.refresh(false);
         active = name;
     }
 
@@ -85,5 +85,65 @@ Singleton {
     function toggle(name): void {
         if (active === name) close(name);
         else show(name);
+    }
+
+    // Refresh Hyprland toplevel IPC metadata when windows open or move so
+    // lastIpcObject.class/initialClass stay populated even if Wayland appId lags.
+    Timer {
+        id: toplevelRefreshTimer
+        interval: 120
+        onTriggered: Hyprland.refreshToplevels()
+    }
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (event.name === "openwindow" || event.name === "closewindow"
+                || event.name === "movewindow" || event.name === "movewindowv2"
+                || event.name === "openwindowv2") {
+                toplevelRefreshTimer.restart();
+            }
+        }
+    }
+
+    // DesktopEntries loads lazily and asynchronously when .applications is first
+    // accessed; observing its length triggers startup loading and lets icon
+    // bindings re-evaluate once desktop files finish indexing.
+    readonly property int desktopEntryCount: DesktopEntries.applications.values.length
+    property var iconCache: ({})
+    onDesktopEntryCountChanged: iconCache = ({})
+
+    function toplevelIcon(toplevel): string {
+        void root.desktopEntryCount;
+        if (!toplevel) return "";
+        const ipc = toplevel.lastIpcObject || ({});
+        const appId = toplevel.wayland ? toplevel.wayland.appId : "";
+        const wmClass = ipc.class || "";
+        const initialClass = ipc.initialClass || "";
+        const cacheKey = appId + "\0" + wmClass + "\0" + initialClass;
+        if (Object.prototype.hasOwnProperty.call(iconCache, cacheKey)) return iconCache[cacheKey];
+        const raw = [appId, wmClass, initialClass];
+        const candidates = [];
+        for (const value of raw) {
+            if (!value) continue;
+            if (!candidates.includes(value)) candidates.push(value);
+            const lower = value.toLowerCase();
+            if (!candidates.includes(lower)) candidates.push(lower);
+        }
+        let resolved = "";
+        for (const id of candidates) {
+            const entry = DesktopEntries.byId(id) || DesktopEntries.heuristicLookup(id);
+            if (entry && entry.icon) {
+                resolved = Quickshell.iconPath(entry.icon, true);
+                if (resolved) break;
+            }
+        }
+        if (!resolved) {
+            for (const id of candidates) {
+                resolved = Quickshell.iconPath(id, true);
+                if (resolved) break;
+            }
+        }
+        iconCache[cacheKey] = resolved;
+        return resolved;
     }
 }

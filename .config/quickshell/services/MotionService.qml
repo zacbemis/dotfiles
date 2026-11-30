@@ -52,12 +52,4 @@ Singleton {
             if (event.name === "configreloaded") root.refresh();
         }
     }
-    // Runtime keyword changes need not emit configreloaded. Keep a slow recovery
-    // poll, not a pair of hyprctl subprocesses every five seconds.
-    Timer {
-        interval: 60000
-        running: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") !== ""
-        repeat: true
-        onTriggered: root.refresh()
-    }
 }

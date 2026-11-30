@@ -9,8 +9,9 @@ map("c", ":", function()
   return ":"
 end, { expr = true, desc = "Open command history from an empty command line" })
 map("c", "<CR>", function()
+  if vim.fn.getcmdtype() ~= ":" then return "<CR>" end
   local line = vim.fn.getcmdline()
-  if vim.fn.getcmdtype() ~= ":" or not require("config.tasks.shell_command").accepts(line) then
+  if not line:find("!", 1, true) or not require("config.tasks.shell_command").accepts(line) then
     return "<CR>"
   end
   -- Expression mappings run under textlock, so start the task after leaving the command line.
@@ -67,8 +68,7 @@ map("n", "<S-l>", function()
   vim.cmd.BufferLineCycleNext()
 end, { desc = "Next file tab / expand Git diff context" })
 
-map("n", "[b", "<cmd>bprevious<CR>", { desc = "Previous buffer" })
-map("n", "]b", "<cmd>bnext<CR>", { desc = "Next buffer" })
+-- Neovim 0.12 provides native [b / ]b buffer cycling with count support.
 
 -- Keep the selection when changing indentation.
 map("v", "<", "<gv", { desc = "Indent left" })

@@ -8,6 +8,7 @@ import qs.theme
 Rectangle {
     id: root
     property string glyph: ""
+    property string glyphFontFamily: Theme.iconFontFamily
     property string controlKey: ""
     property var indicatorState: null
     property bool labelWhenCompact: false
@@ -42,7 +43,7 @@ Rectangle {
             color: root.iconColor
             size: 14
             inkSize: root.controlKey === "controls" ? Theme.barSettingsPaintSize : size
-            font.family: Theme.iconFontFamily
+            font.family: root.glyphFontFamily
         }
         StatusIcon {
             id: statusIcon

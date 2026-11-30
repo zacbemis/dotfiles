@@ -71,7 +71,11 @@ function M.open()
   api.nvim_win_set_cursor(window, { #lines, 0 })
 
   local function close()
-    if #api.nvim_tabpage_list_wins(0) == 1 then
+    local normal_wins = 0
+    for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+      if api.nvim_win_get_config(win).relative == "" then normal_wins = normal_wins + 1 end
+    end
+    if normal_wins == 1 then
       vim.cmd.bdelete({ bang = true })
     else
       api.nvim_win_close(0, true)

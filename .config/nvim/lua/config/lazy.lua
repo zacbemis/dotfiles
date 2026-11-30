@@ -16,4 +16,16 @@ require("lazy").setup({
   spec = { { import = "plugins" } },
   checker = { enabled = false },
   change_detection = { notify = false },
+  performance = {
+    rtp = {
+      disabled_plugins = {
+        "gzip",
+        "matchit",
+        "netrwPlugin",
+        "tarPlugin",
+        "tutor",
+        "zipPlugin",
+      },
+    },
+  },
 })

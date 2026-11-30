@@ -26,6 +26,7 @@ end
 local defaults = {
     primary = "rgba(89b4faff)",
     secondary = "rgba(cba6f7ff)",
+    outline_variant = "rgba(868997ff)",
 }
 for name, fallback in pairs(defaults) do
     local value = colors[name]

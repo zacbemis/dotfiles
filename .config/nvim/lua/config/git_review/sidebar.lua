@@ -135,6 +135,17 @@ function M.new(model, actions)
   map("g?", function()
     vim.notify("Git branches and worktrees\nl expand/open  L make root  h collapse/parent  H parent root / branch list\ns stage/unstage  gS switch branch / open worktree window  R refresh  Space e toggle sidebar\nSpace cg/cd/ce find changed files, diagnostics or errors\nH/L collapse/open context in diff panes  Space q close review  :q close window")
   end, "Show review controls")
+  local cursor_group = api.nvim_create_augroup("GitReviewSidebarCursor_" .. buffer, { clear = true })
+  api.nvim_create_autocmd("CursorMoved", {
+    group = cursor_group,
+    buffer = buffer,
+    callback = function() actions.context_changed() end,
+  })
+  api.nvim_create_autocmd("BufWipeout", {
+    group = cursor_group,
+    buffer = buffer,
+    callback = function() api.nvim_del_augroup_by_id(cursor_group) end,
+  })
   return sidebar
 end
 

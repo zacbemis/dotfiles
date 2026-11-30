@@ -65,10 +65,14 @@ Singleton {
             }
         }
         onExited: function(code) {
-            if (code !== 0 || !root.resultReceived) {
-                root.known = false;
-                root.error = "Update checker failed (exit " + code + ")";
-            }
+            const runSerial = root.serial;
+            Qt.callLater(() => {
+                if (root.serial !== runSerial) return;
+                if (code !== 0 || !root.resultReceived) {
+                    root.known = false;
+                    root.error = "Update checker failed (exit " + code + ")";
+                }
+            });
         }
     }
 
@@ -82,7 +86,7 @@ Singleton {
     }
     Process {
         id: runner
-        command: ["kitty", "-e", "bash", "-lc", "yay -Syu; flatpak update"]
+        command: ["alacritty", "-e", "bash", "-lc", "if command -v paru >/dev/null 2>&1; then paru -Syu; elif command -v yay >/dev/null 2>&1; then yay -Syu; else sudo pacman -Syu; fi; if command -v flatpak >/dev/null 2>&1; then flatpak update; fi"]
         onExited: root.refresh()
     }
 }

@@ -7,7 +7,7 @@ Lua configuration in `hyprland.lua` and `hyprmodules/`; Hyprlock and Hypridle us
 - Monitor, workspace, keyboard, mouse and touchpad configuration.
 - Tiled browser windows with floating dialogs, portals, picture-in-picture and detached devtools.
 - Quickshell startup, launcher bindings and layer rules.
-- Wallpaper application with Pywal/Matugen colors and app reloads.
+- Wallpaper application with Wallust colors and app reloads.
 - Hyprlock, idle brightness save/restore and screen-power controls.
 - Media/brightness keys and scheduled night light.
 

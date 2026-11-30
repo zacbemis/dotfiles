@@ -93,7 +93,7 @@ OverlayWindow {
                         anchors.fill: parent
                         anchors { leftMargin: 12; rightMargin: 8; topMargin: 6; bottomMargin: 6 }
                         spacing: 10
-                        GlyphIcon { glyph: ""; color: Theme.surfaceVariantText; font: Theme.iconFont }
+                        GlyphIcon { glyph: Icons.search; color: Theme.surfaceVariantText; font: Theme.iconFont }
                         TextInput {
                             id: search
                             property string textRole: "label"
@@ -119,7 +119,7 @@ OverlayWindow {
                         }
                     }
                 }
-                ThemeButton { visible: root.refreshable; text: ""; iconOnly: true; tooltip: "Rescan wallpapers"; onClicked: root.refreshRequested() }
+                ThemeButton { visible: root.refreshable; text: Icons.refresh; iconOnly: true; tooltip: "Rescan wallpapers"; onClicked: root.refreshRequested() }
             }
             ThemeText { Layout.fillWidth: true; visible: text !== ""; text: root.statusText; textRole: "body"; font.pixelSize: 11; color: Theme.surfaceVariantText; elide: Text.ElideRight }
             Item { id: resultBody; Layout.fillWidth: true; Layout.fillHeight: true }
