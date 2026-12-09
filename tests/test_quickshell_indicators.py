@@ -39,6 +39,12 @@ class IndicatorPolicy(unittest.TestCase):
             self.assertIn("interactive: false", code)
             self.assertNotIn('button === Qt.RightButton ? "wallpaper" : "launcher"', code)
         self.assertNotIn("[applicationsButton, center]", (CONFIG / "modules/comparison/MmLayout.qml").read_text())
+        enzo = (CONFIG / "modules/comparison/EnzoLayout.qml").read_text()
+        self.assertNotIn("applicationsButton", enzo)
+        self.assertIn('controlKey: "notifications"', enzo)
+        self.assertIn('button === Qt.RightButton ? "dnd" : "notifications"', enzo)
+        self.assertIn("features.panelTargets().concat([center])", enzo)
+        self.assertIn("unified: true", enzo)
         action = (CONFIG / "modules/comparison/Action.qml").read_text()
         self.assertIn("cursorShape: root.interactive ? Qt.PointingHandCursor : Qt.ArrowCursor", action)
         self.assertIn("Qt.MiddleButton : Qt.NoButton", action)
@@ -73,6 +79,15 @@ class IndicatorPolicy(unittest.TestCase):
             self.assertNotIn("Click to mute", code)
             self.assertNotIn("click to mute", code)
             self.assertNotIn("scroll for 2% steps", code)
+
+    def test_comparison_bar_indicators_do_not_scroll(self):
+        features = (CONFIG / "modules/comparison/Features.qml").read_text()
+        self.assertNotIn("scroll", features.lower())
+        self.assertNotIn("adjustBrightness", features)
+        self.assertNotIn("adjustVolume", features)
+        action = (CONFIG / "modules/comparison/Action.qml").read_text()
+        self.assertNotIn("onWheel", action)
+        self.assertNotIn("signal scrolled", action)
 
     def test_bar_status_icons_share_wallpaper_ink_even_for_semantic_states(self):
         action = (CONFIG / "modules/comparison/Action.qml").read_text()

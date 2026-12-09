@@ -21,6 +21,8 @@ Singleton {
     onWallpaperColorsChanged: if (ready) Preferences.set("wallpaperColors", wallpaperColors)
     onAutoHideChanged: if (ready) Preferences.set("autoHide", autoHide)
     onPinnedChanged: if (ready) Preferences.set("pinned", pinned)
+    // Enzo's centered clock opens notifications, so the center drops below it.
+    readonly property bool notificationsCentered: name === "enzo"
     readonly property string title: name === "enzo" ? "Enzo · floating" : name === "mm2103" ? "MM-2103 · flat" : "Current · wallpaper pills"
     readonly property string source: name === "enzo" ? "https://github.com/EnzoNotNice/quickshell-bar"
         : name === "mm2103" ? "https://github.com/MM-2103/quickshell-bar" : "local"

@@ -45,7 +45,8 @@ class MinimalShellDesign(unittest.TestCase):
         source = (CONFIG / "modules/comparison/Features.qml").read_text()
         self.assertNotIn('glyph: ""', source)
         self.assertNotIn('ShellProfile.activate("settings")', source)
-        self.assertEqual(source.count('ShellProfile.activate("controls")'), 1)
+        # Separate gear plus the unified status button; never a second shortcut.
+        self.assertEqual(source.count('ShellProfile.activate("controls")'), 2)
         self.assertLess(source.index('controlKey: "battery"'), source.index('controlKey: "controls"'))
         self.assertLess(source.index('controlKey: "controls"'), source.index('controlKey: "notifications"'))
         original = (CONFIG / "modules/bar/Bar.qml").read_text()

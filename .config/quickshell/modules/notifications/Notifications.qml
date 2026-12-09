@@ -4,7 +4,6 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
-import Quickshell.Services.Mpris
 import Quickshell.Wayland
 import qs.components
 import qs.services
@@ -124,7 +123,8 @@ Scope {
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         WlrLayershell.namespace: "quickshell-dev-notification-popups"
-        anchors { top: true; left: FeatureSettings.notifications === "current"; right: FeatureSettings.notifications !== "current" }
+        readonly property bool rightAligned: FeatureSettings.notifications !== "current" || ShellProfile.notificationsCentered
+        anchors { top: true; left: !rightAligned; right: rightAligned }
         margins { top: popupWindow.windowInsets.top; left: popupWindow.windowInsets.left; right: popupWindow.windowInsets.right }
         implicitWidth: Math.min(360, screen ? Math.max(0, screen.width - windowInsets.left - windowInsets.right) : 360)
         implicitHeight: Math.min(popupColumn.implicitHeight,
@@ -170,7 +170,9 @@ Scope {
         Rectangle {
             id: centerCard
             opacity: centerWindow.surfaceOpacity
-            x: centerWindow.windowInsets.left
+            x: ShellProfile.notificationsCentered
+                ? Math.max(centerWindow.windowInsets.left, Math.round((parent.width - width) / 2))
+                : centerWindow.windowInsets.left
             y: centerWindow.windowInsets.top
             width: Math.max(0, Math.min(360, parent.width - centerWindow.windowInsets.left - centerWindow.windowInsets.right))
             height: Math.max(0, Math.min(root.count > 0 ? 560 : 300, parent.height - y - centerWindow.windowInsets.bottom))
@@ -256,9 +258,8 @@ Scope {
                     radius: 8
                     color: Theme.controlBackground
                     visible: player !== null
-                    property int playerIndex: -1
-                    readonly property var player: (playerIndex >= 0 ? Mpris.players.values[playerIndex] : null)
-                        || Mpris.players.values.find(p => p.isPlaying) || Mpris.players.values[0] || null
+                    MediaSelection { id: media; holding: centerWindow.visible }
+                    readonly property var player: media.player
                     RowLayout {
                         anchors.fill: parent
                         anchors.margins: 8
@@ -309,10 +310,10 @@ Scope {
                         ThemeButton {
                             text: Icons.switchPlayer
                             iconOnly: true
-                            visible: Mpris.players.values.length > 1
+                            visible: media.canSwitch
                             surfaceColor: Theme.controlBackground
                             tooltip: "Switch player · " + (mediaCard.player ? mediaCard.player.identity : "")
-                            onClicked: mediaCard.playerIndex = (Mpris.players.values.indexOf(mediaCard.player) + 1) % Mpris.players.values.length
+                            onClicked: media.next()
                         }
                     }
                 }

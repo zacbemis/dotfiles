@@ -11,7 +11,7 @@ Rectangle {
     id: root
     required property string output
     property alias tray: features.tray
-    property alias featureBar: features
+    function metrics() { return features.metrics(); }
     function panelTargets() { return features.panelTargets().concat([applicationsButton]); }
     color: Style.background
     Rectangle { anchors { bottom: parent.bottom; left: parent.left; right: parent.right } height: 1; color: Style.border }

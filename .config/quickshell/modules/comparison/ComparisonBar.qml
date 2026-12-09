@@ -84,7 +84,7 @@ Scope {
                     brightness: SystemState.brightnessAvailable, battery: SystemState.batteryAvailable,
                     tray: tray ? tray.items.length : 0,
                     fonts: Theme.auditText(layout.item),
-                    controls: layout.item ? layout.item.featureBar.metrics() : null,
+                    controls: layout.item ? layout.item.metrics() : null,
                     workspaces: Hyprland.workspaces.values.filter(w => w.id > 0 && w.monitor && w.monitor.name === screen.name)
                         .map(w => ({id: w.id, apps: w.toplevels.values.length}))};
             }

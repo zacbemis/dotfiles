@@ -28,9 +28,7 @@ Singleton {
     }
     Process {
         id: scanner
-        command: Quickshell.env("WALL_DIR")
-            ? ["python3", Quickshell.shellPath("scripts/wallpaper-scan.py"), root.directory, root.home + "/.config/hypr/current_wallpaper"]
-            : ["python3", Quickshell.shellPath("scripts/wallpaper-scan.py"), root.directory, "/usr/share/wallpapers/cachyos-wallpapers", root.home + "/.config/hypr/current_wallpaper"]
+        command: ["python3", Quickshell.shellPath("scripts/wallpaper-scan.py"), root.directory, root.home + "/.config/hypr/current_wallpaper"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {

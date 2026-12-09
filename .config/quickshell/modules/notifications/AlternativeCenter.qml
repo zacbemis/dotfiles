@@ -48,16 +48,19 @@ OverlayWindow {
     Rectangle {
         id: card
         opacity: root.surfaceOpacity
-        x: Math.max(root.windowInsets.left, parent.width - width - root.windowInsets.right)
+        x: Math.max(root.windowInsets.left, ShellProfile.notificationsCentered
+            ? Math.round((parent.width - width) / 2) : parent.width - width - root.windowInsets.right)
         y: root.windowInsets.top
-        width: Math.max(0, Math.min(root.stacked ? 380 : 360, parent.width - root.windowInsets.left - root.windowInsets.right))
-        height: Math.max(0, Math.min(root.shown.length ? (root.stacked ? 560 : 480) : 220, parent.height - y - root.windowInsets.bottom))
+        // Compact cards match the 360px popups; the frame hugs its content up to the cap.
+        width: Math.max(0, Math.min(root.stacked ? 380 : 360 + 2 * layout.anchors.margins, parent.width - root.windowInsets.left - root.windowInsets.right))
+        height: Math.max(0, Math.min(layout.implicitHeight + 2 * layout.anchors.margins, root.stacked ? 560 : 480, parent.height - y - root.windowInsets.bottom))
         radius: LayoutMetrics.rounding
         color: Theme.background
         border.color: Theme.outlineVariant
         border.width: LayoutMetrics.borderWidth
         MouseArea { anchors.fill: parent }
         ColumnLayout {
+            id: layout
             anchors.fill: parent
             anchors.margins: 12
             spacing: 10
@@ -88,19 +91,21 @@ OverlayWindow {
                 id: flatList
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.preferredHeight: count ? contentHeight : 72
                 visible: !root.stacked
                 clip: true
                 spacing: 6
                 model: ScriptModel { values: root.visible && !root.stacked ? root.shown : []; objectProp: "sequence" }
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ThemeScrollBar {}
-                delegate: CompactCard { required property var modelData; width: flatList.width - 8; record: modelData; centerCard: true }
+                delegate: CompactCard { required property var modelData; width: flatList.width - (flatList.contentHeight > flatList.height ? 8 : 0); record: modelData; centerCard: true }
                 ThemeText { anchors.centerIn: parent; text: "No notifications"; textRole: "label"; color: Theme.surfaceVariantText; visible: flatList.count === 0 }
             }
             ListView {
                 id: stackList
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.preferredHeight: count ? contentHeight : 72
                 visible: root.stacked
                 clip: true
                 spacing: 10

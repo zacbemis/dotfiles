@@ -22,13 +22,14 @@ Rectangle {
     property color iconColor: Style.icon
     readonly property color contentColor: Theme.foregroundFor(Qt.tint(Style.background, color), foreground)
     property bool compact: false
-    property bool interactive: true
+    // Content only: the owning group draws the background, hover and hit area.
+    property bool flat: false
+    property bool interactive: !flat
     signal clicked(int button)
-    signal scrolled(real delta)
-    implicitWidth: label.implicitWidth + 12
+    implicitWidth: label.implicitWidth + (flat ? 0 : 12)
     implicitHeight: 26
     radius: 5
-    color: Qt.tint(Theme.opaque(Style.background), root.interactive && mouse.containsMouse ? Style.surface : "transparent")
+    color: flat ? "transparent" : Qt.tint(Theme.opaque(Style.background), root.interactive && mouse.containsMouse ? Style.surface : "transparent")
     Behavior on color { ColorAnimation { duration: Style.duration } }
     Row {
         id: label
@@ -68,11 +69,11 @@ Rectangle {
     MouseArea {
         id: mouse
         anchors.fill: parent
+        enabled: !root.flat
         hoverEnabled: true
         cursorShape: root.interactive ? Qt.PointingHandCursor : Qt.ArrowCursor
         acceptedButtons: root.interactive ? Qt.LeftButton | Qt.RightButton | Qt.MiddleButton : Qt.NoButton
         onClicked: event => root.clicked(event.button)
-        onWheel: event => { if (root.interactive && event.angleDelta.y) root.scrolled(event.angleDelta.y); else event.accepted = false; }
     }
     ThemeTooltip { target: root; hovered: mouse.containsMouse; text: root.tooltip }
 }

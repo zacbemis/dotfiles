@@ -11,7 +11,7 @@ import unittest
 
 CONFIG = Path(__file__).resolve().parents[1] / ".config/quickshell"
 
-MPRIS_DRIVER = r'''
+DRIVER_TEMPLATE = r'''
 import json
 import os
 import subprocess
@@ -120,14 +120,17 @@ with open(log_path, "w") as log:
     process = subprocess.Popen(["qs", "-p", os.path.join(root, "shell.qml"), "--no-color"], env=env, stdout=log, stderr=subprocess.STDOUT)
     players = []
     try:
-        def state():
+        def ipc(method, *args):
             result = subprocess.run(
-                ["qs", "ipc", "--pid", str(process.pid), "call", "fixture", "state"],
+                ["qs", "ipc", "--pid", str(process.pid), "call", "fixture", method, *map(str, args)],
                 capture_output=True, text=True, timeout=5,
             )
             if result.returncode:
                 raise AssertionError(result.stderr)
-            return json.loads(result.stdout.strip())
+            return result.stdout.strip()
+
+        def state():
+            return json.loads(ipc("state"))
 
         def wait_for(predicate, label):
             deadline = time.monotonic() + 8
@@ -160,6 +163,24 @@ with open(log_path, "w") as log:
                 raise box["err"]
             return box.get("val")
 
+        # SCENARIO
+    finally:
+        for p in list(players):
+            try:
+                call_on_loop(p.close)
+            except Exception:
+                pass
+        loop.quit()
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+'''
+
+
+BAR_SCENARIO = r'''
         # 1. No MPRIS players: hidden.
         wait_for(lambda s: not s["visible"] and s["player"] is None and s["implicitWidth"] == 0, "initial hidden")
 
@@ -196,20 +217,62 @@ with open(log_path, "w") as log:
         call_on_loop(player_a.close)
         players.remove(player_a)
         wait_for(lambda s: not s["visible"] and s["player"] is None, "player A disconnected hidden")
-    finally:
-        for p in list(players):
-            try:
-                call_on_loop(p.close)
-            except Exception:
-                pass
-        loop.quit()
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
 '''
+MPRIS_DRIVER = DRIVER_TEMPLATE.replace("        # SCENARIO\n", BAR_SCENARIO)
+SELECTION_SCENARIO = r'''
+        # 1. An idle browser player (stopped, then paused on an old video) is never offered.
+        browser = call_on_loop(lambda: MockPlayer("org.mpris.MediaPlayer2.chromium.instance2002", "Helium"))
+        players.append(browser)
+        time.sleep(0.2)
+        assert state()["player"] is None, state()
+        call_on_loop(lambda: browser.update("Paused", "Old video", True))
+        time.sleep(0.2)
+        assert state()["player"] is None, state()
+
+        # 2. A playing player is offered, not the idle browser.
+        music = call_on_loop(lambda: MockPlayer("org.mpris.MediaPlayer2.spotify", "Spotify"))
+        players.append(music)
+        call_on_loop(lambda: music.update("Playing", "Song B", True))
+        s = wait_for(lambda s: s["player"] == "Song B", "music playing")
+        assert not s["canSwitch"], s
+
+        # 2b. playerctld mirroring the same player is not a second player to switch to.
+        proxy = call_on_loop(lambda: MockPlayer("org.mpris.MediaPlayer2.playerctld", "Spotify"))
+        players.append(proxy)
+        call_on_loop(lambda: proxy.update("Playing", "Song B", True))
+        time.sleep(0.3)
+        s = state()
+        assert s["player"] == "Song B" and not s["canSwitch"], s
+        call_on_loop(proxy.close)
+        players.remove(proxy)
+
+        # 3. While the surface is shown, pausing keeps the controls on that player.
+        ipc("hold", "true")
+        call_on_loop(lambda: music.update("Paused", "Song B", True))
+        time.sleep(0.2)
+        assert state()["player"] == "Song B", state()
+
+        # 4. Closing the surface releases it; nothing is playing, so nothing is offered.
+        ipc("hold", "false")
+        wait_for(lambda s: s["player"] is None, "released after close")
+
+        # 5. Switching cycles only among playing players and holds the choice.
+        call_on_loop(lambda: music.update("Playing", "Song B", True))
+        call_on_loop(lambda: browser.update("Playing", "Video A", True))
+        wait_for(lambda s: s["canSwitch"], "two players playing")
+        ipc("hold", "true")
+        first = state()["player"]
+        ipc("next")
+        second = wait_for(lambda s: s["player"] not in (None, first), "switched player")["player"]
+        assert {first, second} == {"Song B", "Video A"}, (first, second)
+
+        # 6. A held player that disconnects falls back to one still playing.
+        held = browser if second == "Video A" else music
+        call_on_loop(held.close)
+        players.remove(held)
+        wait_for(lambda s: s["player"] == first, "fallback after disconnect")
+'''
+SELECTION_DRIVER = DRIVER_TEMPLATE.replace("        # SCENARIO\n", SELECTION_SCENARIO)
 
 
 class MediaPolicy(unittest.TestCase):
@@ -217,6 +280,12 @@ class MediaPolicy(unittest.TestCase):
         source = (CONFIG / "modules/comparison/Media.qml").read_text()
         self.assertIn("Mpris.players.values.find(p => p.isPlaying) || null", source)
         self.assertNotIn("Mpris.players.values[0]", source)
+
+    def test_panel_media_rows_share_the_playing_only_selection(self):
+        for relative in ("modules/controls/QuickSettings.qml", "modules/notifications/Notifications.qml"):
+            source = (CONFIG / relative).read_text()
+            self.assertIn("MediaSelection { id: media; holding:", source, relative)
+            self.assertNotIn("Mpris.players.values", source, relative)
 
 
 @unittest.skipUnless(
@@ -270,11 +339,38 @@ Scope {
     }
 }
 ''')
-            log_path = root / "shell.log"
-            result = subprocess.run(
-                ["dbus-run-session", "--", sys.executable, "-c", MPRIS_DRIVER, str(root), str(log_path)],
-                capture_output=True, text=True, timeout=30,
-            )
-            log_text = log_path.read_text() if log_path.exists() else ""
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr + "\n" + log_text)
-            self.assertNotRegex(log_text, r"TypeError|ReferenceError|Binding loop")
+            self.run_driver(root, MPRIS_DRIVER)
+
+    def test_panel_media_ignores_idle_players_and_holds_while_shown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "components").mkdir()
+            shutil.copy2(CONFIG / "components/MediaSelection.qml", root / "components/MediaSelection.qml")
+            (root / "shell.qml").write_text('''import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.components
+Scope {
+    MediaSelection { id: media }
+    IpcHandler {
+        target: "fixture"
+        function state(): string {
+            return JSON.stringify({player: media.player ? (media.player.trackTitle || media.player.identity) : null,
+                canSwitch: media.canSwitch});
+        }
+        function hold(value: bool): void { media.holding = value; }
+        function next(): void { media.next(); }
+    }
+}
+''')
+            self.run_driver(root, SELECTION_DRIVER)
+
+    def run_driver(self, root, driver):
+        log_path = root / "shell.log"
+        result = subprocess.run(
+            ["dbus-run-session", "--", sys.executable, "-c", driver, str(root), str(log_path)],
+            capture_output=True, text=True, timeout=30,
+        )
+        log_text = log_path.read_text() if log_path.exists() else ""
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr + "\n" + log_text)
+        self.assertNotRegex(log_text, r"TypeError|ReferenceError|Binding loop")

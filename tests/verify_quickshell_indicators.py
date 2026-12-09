@@ -89,7 +89,8 @@ def main():
                                         assert item["iconColor"] == json.loads(ipc("shell", "theme"))["roles"]["barIcon"], (profile, item)
                             if profile != "current":
                                 icon_colors = {slot["iconColor"] for slot in bar["controls"]["slots"] if slot.get("iconVisible") and "iconColor" in slot}
-                                assert len(icon_colors) == 1, (profile, icon_colors)
+                                # Enzo has no standalone gear/bell, so percent-only mode can show no icons.
+                                assert len(icon_colors) == (0 if profile == "enzo" and mode == "percent" else 1), (profile, mode, icon_colors)
                         assert json.loads(ipc("features", "status"))["osd"] == "vertical"
                         capture(profile + "-" + mode)
                     previous = settings()["indicators"]

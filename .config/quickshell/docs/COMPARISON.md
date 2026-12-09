@@ -47,15 +47,15 @@ QUICKSHELL_REDUCED_MOTION=1 bash .config/quickshell/compare.sh enzo
 
 | Needed feature | Wiring in imported layouts |
 | --- | --- |
-| Applications | Launcher glyph / comparison Apps button → `UiState` → existing `Launcher` |
+| Applications | MM apps glyph → `UiState` → existing `Launcher`; Enzo uses the keybind only |
 | Workspaces and app icons | Per-monitor native Hyprland workspace objects; `.activate()` works with current Lua Hyprland |
 | Network / Bluetooth | Existing real DBus tray items, with our themed menus/submenus and middle activation |
-| Volume / mute | `SystemState` → tracked native PipeWire sink; click mute, scroll 2% |
-| Brightness | `BrightnessService`; scroll 5%, panel hidden when unavailable |
+| Volume / mute | `SystemState` → tracked native PipeWire sink; MM click opens Sound, Enzo click opens Quick settings |
+| Brightness | `BrightnessService`; hidden when unavailable |
 | Battery | Native UPower, hidden when unavailable |
 | Media | Native MPRIS metadata and play/pause, no new playerctl polling |
 | Wallpaper | Image glyph / Wallpapers button → existing picker → exact-path existing Pywal setter |
-| Notifications / DND | Bell / Alerts button → existing service and center; right-click bell toggles DND |
+| Notifications / DND | MM bell / Enzo clock → existing service and center; right-click toggles DND |
 | Updates / media transport | Existing notification center controls; no eager network check |
 | Wallpaper palette | Existing read-only palette watcher; optional bar color toggle |
 

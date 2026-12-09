@@ -2,7 +2,6 @@
 // Original shared controls over the retained MM-2103 tile/slider adaptation.
 import QtQuick
 import QtQuick.Layouts
-import Quickshell.Services.Mpris
 import qs.components
 import qs.services
 import qs.theme
@@ -13,14 +12,13 @@ OverlayWindow {
     popIn: false
     dimBackground: false
     property var trayApi: null
-    property int playerIndex: -1
     // Logical navigation resets on close, but outgoing content must survive
     // until the native surface has finished fading out.
     property string renderedPage: "main"
     property real exitHeight: 520
     readonly property bool overview: renderedPage === "main"
-    readonly property var player: (playerIndex >= 0 ? Mpris.players.values[playerIndex] : null)
-        || Mpris.players.values.find(p => p.isPlaying) || Mpris.players.values[0] || null
+    MediaSelection { id: media; holding: root.visible }
+    readonly property var player: media.player
     readonly property var tiles: [
         {key: "launcher", label: "Applications", glyph: Icons.apps},
         {key: "wallpaper", label: "Wallpapers", glyph: Icons.image},
@@ -212,7 +210,7 @@ OverlayWindow {
                         ControlButton { text: Icons.prev; iconOnly: true; enabled: !!root.player && root.player.canGoPrevious; tooltip: "Previous track"; onClicked: root.player.previous() }
                         ControlButton { text: root.player && root.player.isPlaying ? Icons.pause : Icons.play; iconOnly: true; enabled: !!root.player && root.player.canTogglePlaying; tooltip: "Play / pause"; onClicked: root.player.togglePlaying() }
                         ControlButton { text: Icons.next; iconOnly: true; enabled: !!root.player && root.player.canGoNext; tooltip: "Next track"; onClicked: root.player.next() }
-                        ControlButton { text: Icons.switchPlayer; iconOnly: true; visible: Mpris.players.values.length > 1; tooltip: "Switch player"; onClicked: root.playerIndex = (Mpris.players.values.indexOf(root.player) + 1) % Mpris.players.values.length }
+                        ControlButton { text: Icons.switchPlayer; iconOnly: true; visible: media.canSwitch; tooltip: "Switch player"; onClicked: media.next() }
                     }
                     GridLayout {
                         Layout.fillWidth: true

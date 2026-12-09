@@ -61,12 +61,14 @@ def verify():
                         ipc("notifications", "open")
                         wait_for(lambda: state("shell"), lambda value: value["active"] == "notifications")
                         value = state("notifications")
-                        if view == "current":
-                            frame = value["panel"]
-                            assert frame["x"] == expected_insets["left"] and frame["y"] == expected_insets["top"], value
+                        frame = value["panel"] if view == "current" else value["alternative"]["frame"]
+                        assert frame["y"] == expected_insets["top"], value
+                        if profile == "enzo":
+                            assert abs(frame["x"] + frame["width"] / 2 - width / 2) <= 1, value
+                        elif view == "current":
+                            assert frame["x"] == expected_insets["left"], value
                         else:
-                            frame = value["alternative"]["frame"]
-                            assert frame["y"] == expected_insets["top"] and width - frame["x"] - frame["width"] == expected_insets["right"], value
+                            assert width - frame["x"] - frame["width"] == expected_insets["right"], value
                         assert frame["y"] + frame["height"] <= height - expected_insets["bottom"], value
                         assert value["panel"]["popupTop"] == expected_insets["top"]
                         assert value["panel"]["popupRight"] == expected_insets["right"]

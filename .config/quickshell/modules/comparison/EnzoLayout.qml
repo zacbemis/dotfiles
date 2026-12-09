@@ -11,8 +11,18 @@ Rectangle {
     id: root
     required property string output
     property alias tray: features.tray
-    property alias featureBar: features
-    function panelTargets() { return features.panelTargets().concat([applicationsButton]); }
+    function panelTargets() { return features.panelTargets().concat([center]); }
+    function metrics() {
+        const result = features.metrics();
+        if (center.interactive) {
+            const slot = center.geometry();
+            const offset = center.mapToItem(features, 0, 0).x - center.x;
+            slot.x += offset;
+            slot.iconX += offset;
+            result.slots = [slot, ...result.slots];
+        }
+        return result;
+    }
     color: Style.background
     radius: LayoutMetrics.rounding
     border.color: Style.border
@@ -23,23 +33,21 @@ Rectangle {
         id: left
         anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
         spacing: 16
-        Action {
-            id: applicationsButton
-            anchors.verticalCenter: parent.verticalCenter
-            glyph: Icons.arch
-            glyphFontFamily: Theme.nerdIconFontFamily
-            foreground: Style.accent
-            tooltip: "Applications"
-            onClicked: ShellProfile.activate("launcher")
-        }
         EnzoWorkspaces { anchors.verticalCenter: parent.verticalCenter; output: root.output }
     }
+    // The clock is the notification trigger; a glyph appears only for unread or DND.
     Action {
         id: center
-        interactive: false
         anchors.centerIn: parent
+        controlKey: "notifications"
+        interactive: NotificationService.mode !== "off"
+        glyph: NotificationService.dnd ? Icons.bellSlash : NotificationService.unreadCount > 0 ? Icons.bell : ""
+        iconColor: NotificationService.unreadCount > 0 ? Style.unreadIcon : Style.icon
         text: Qt.formatDateTime(clock.date, "ddd, MMM d  ·  hh:mm AP")
-        tooltip: Qt.formatDateTime(clock.date, "dddd, MMMM d, yyyy")
+        tooltip: [Qt.formatDateTime(clock.date, "dddd, MMMM d, yyyy"),
+            NotificationService.unreadCount > 0 ? NotificationService.unreadCount + " unread" : "",
+            NotificationService.dnd ? "Do not disturb" : ""].filter(Boolean).join(" · ")
+        onClicked: button => ShellProfile.activate(button === Qt.RightButton ? "dnd" : "notifications")
     }
     FocusedTitle {
         anchors { left: left.right; right: center.left; verticalCenter: parent.verticalCenter; leftMargin: 16; rightMargin: 16 }
@@ -57,6 +65,7 @@ Rectangle {
             id: features
             anchors.verticalCenter: parent.verticalCenter
             showClock: false
+            unified: true
             compact: root.width < 1100
         }
     }

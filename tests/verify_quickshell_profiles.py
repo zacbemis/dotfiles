@@ -64,7 +64,12 @@ def verify(screenshots):
                             controls = bar["controls"]
                             slots = controls["slots"]
                             keys = [slot["key"] for slot in slots]
-                            assert keys[-2:] == ["controls", "notifications"] and keys.count("controls") == 1, keys
+                            if profile == "enzo":
+                                # Clock-first notifications, then one status button for Quick settings.
+                                assert keys[0] == "notifications" and keys.count("notifications") == 1, keys
+                                assert keys.count("controls") == 1 and keys.index("controls") < keys.index("volume"), keys
+                            else:
+                                assert keys[-2:] == ["controls", "notifications"] and keys.count("controls") == 1, keys
                             assert "wallpaper" not in keys and "settings" not in keys
                     profile_state = json.loads(ipc("profile", "status"))
                     assert profile_state["comparing"] and profile_state["name"] == profile

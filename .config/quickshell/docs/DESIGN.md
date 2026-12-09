@@ -21,11 +21,14 @@ these presentation rules:
 - Notification dismissal is meaningful, not window chrome: show a small trash
   action on hover or keyboard focus, keep Delete, and disable hidden hit targets.
   Preserve app grouping, timestamps, body expansion, client actions and DND.
-- Desktop bars have no dedicated wallpaper icon; the gear opens Quick settings
-  beside Notifications in the imported layouts. Notification centers do not repeat
-  that shortcut. Existing per-profile icon sizes and spacing are retained; the
-  original pill layout keeps the Quick settings gear last.
-  Wallpapers remain available in the shared panel and Super+W; the clock is display-only.
+- Desktop bars have no dedicated wallpaper icon. In MM-2103 the gear opens Quick
+  settings beside Notifications; the original pill layout keeps the gear last.
+  Enzo has no Apps, gear or bell icons: its brightness/volume/battery indicators
+  form one Quick settings button, and its centered clock opens Notifications
+  (right-click toggles DND) with a bell only for unread or DND. Its notification
+  center drops below the clock; popups stay top-right. Notification centers do
+  not repeat the Quick settings shortcut. Imported-bar indicators do not scroll.
+  Wallpapers remain available in the shared panel and Super+W; other clocks are display-only.
 - Keep SF text sizes readable; reduce padding, repeated rows and empty space
   rather than shrinking all typography. Wallpaper-derived contrast roles stay.
 
@@ -39,7 +42,9 @@ these presentation rules:
 
 Tabbed pages no longer resize for short/empty search results or when switching
 renderers. See [NAVIGATION.md](NAVIGATION.md) for Alt+H/L and shared-frame details.
-Notification panels remain separate, narrower surfaces with shorter empty states. All sizes are bounded by the current output;
+Notification panels remain separate, narrower surfaces with shorter empty states.
+Compact and stacked centers hug their content up to their cap; compact center
+cards match the 360px popups, and a card's hidden trash overlays its timestamp. All sizes are bounded by the current output;
 wallpaper/selector comparison sizing hooks remain available for narrow tests.
 
 The comparison-only 740 × 310 dashboard is now a small wrapping toolbar. Its gear
@@ -74,8 +79,9 @@ Fullscreen dismissal surfaces capture the entire desktop **including the bar**,
 with small input cutouts only for actual panel-opening buttons. Clicking those
 buttons switches directly; the bar's background, gaps and non-panel widgets still
 dismiss the open window. Both bar implementations register their button items,
-including the separate Apps control and eligible tray entries. The display-only
-clock is not a cutout, so clicking it dismisses an open panel like other outside areas. Cross-window
+including MM's separate Apps control, Enzo's notification clock and eligible tray
+entries. Display-only clocks are not cutouts, so clicking them dismisses an open
+panel like other outside areas. Cross-window
 mapping follows output position, scale, parent layout changes and auto-hide.
 Because Wayland does not give Qt layer-shell global positions, the coalesced
 metrics read also caches compositor layer frames **for this shell PID only**;

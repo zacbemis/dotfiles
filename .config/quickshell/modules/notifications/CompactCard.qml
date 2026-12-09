@@ -28,13 +28,12 @@ Rectangle {
     ColumnLayout {
         id: content
         anchors { top: parent.top; left: parent.left; right: parent.right; margins: 10 }
-        spacing: 7
+        spacing: 4
         RowLayout {
             Layout.fillWidth: true
             ThemeText { Layout.fillWidth: true; visible: root.showAppName; text: root.details ? root.details.appName : ""; textRole: "label"; textFormat: Text.PlainText; font.pixelSize: 11; color: Theme.surfaceVariantText; elide: Text.ElideRight }
             Item { Layout.fillWidth: true; visible: !root.showAppName }
-            ThemeText { text: root.details ? NotificationService.age(root.details.receivedAt) : ""; textRole: "body"; font.pixelSize: 10; color: Theme.surfaceVariantText }
-            ThemeButton { text: Icons.trash; iconOnly: true; surfaceColor: root.color; tooltip: "Dismiss"; implicitWidth: 24; implicitHeight: 24; opacity: cardHover.hovered || root.activeFocus || activeFocus ? 1 : 0; enabled: opacity > 0; onClicked: if (root.details) root.details.dismiss() }
+            ThemeText { opacity: 1 - dismiss.opacity; text: root.details ? NotificationService.age(root.details.receivedAt) : ""; textRole: "body"; font.pixelSize: 10; color: Theme.surfaceVariantText }
         }
         ThemeText {
             Layout.fillWidth: true
@@ -74,6 +73,7 @@ Rectangle {
         Flow {
             Layout.fillWidth: true
             Layout.preferredHeight: childrenRect.height
+            visible: Boolean(root.details && root.details.actions && root.details.actions.length)
             spacing: 5
             Repeater {
                 model: root.details ? root.details.actions : []
@@ -87,5 +87,19 @@ Rectangle {
                 }
             }
         }
+    }
+    // Overlays the timestamp so the hidden button never adds height to the header.
+    ThemeButton {
+        id: dismiss
+        anchors { top: parent.top; right: parent.right; topMargin: 5; rightMargin: 5 }
+        text: Icons.trash
+        iconOnly: true
+        surfaceColor: root.color
+        tooltip: "Dismiss"
+        implicitWidth: 24
+        implicitHeight: 24
+        opacity: cardHover.hovered || root.activeFocus || activeFocus ? 1 : 0
+        enabled: opacity > 0
+        onClicked: if (root.details) root.details.dismiss()
     }
 }
