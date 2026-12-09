@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
-import { LspClient, type LspDiagnosticItem, type LspLocation, type LspSymbolItem } from "./client.ts";
+import { LspClient, type DiagnosticResult, type LspDiagnosticItem, type LspLocation, type LspSymbolItem } from "./client.ts";
 import {
 	DEFAULT_LSP_SERVERS,
 	findGitRoot,
@@ -8,7 +8,7 @@ import {
 	isInsideDirectory,
 	type LspServerSpec,
 	matchServerSpec,
-	resolveServerBinary,
+	resolveServerBinaryCandidates,
 } from "./servers.ts";
 
 export const LSP_DIAGNOSTICS_DISABLE_ENV = "PI_LSP_DIAGNOSTICS";
@@ -37,7 +37,7 @@ export interface LspNavigationRequest {
 
 export interface LspCheckResult {
 	readonly block?: string;
-	readonly errorsByFile: Map<string, string[]>;
+	readonly byFile: ReadonlyMap<string, DiagnosticResult<string>>;
 }
 
 export interface LspManagerOptions {
@@ -155,6 +155,7 @@ export function createLspDiagnosticsManager(options?: LspManagerOptions) {
 	const stopDirCache = new Map<string, string>();
 	const binaryCache = new Map<string, string | null>();
 	let reaperTimer: ReturnType<typeof setInterval> | undefined;
+	let shutdownGeneration = 0;
 
 	const ensureReaper = (): void => {
 		if (reaperTimer || idleTimeoutMs <= 0) return;
@@ -183,14 +184,13 @@ export function createLspDiagnosticsManager(options?: LspManagerOptions) {
 		return stopDir;
 	};
 
-	const getBinaryPath = async (spec: LspServerSpec, rootDir: string, stopDir: string): Promise<string | undefined> => {
+	const getBinaryCandidates = async (spec: LspServerSpec, rootDir: string, stopDir: string): Promise<string[]> => {
 		const key = `${spec.id}::${rootDir}`;
 		if (binaryCache.has(key)) {
-			return binaryCache.get(key) ?? undefined;
+			const cached = binaryCache.get(key);
+			return cached ? [cached] : [];
 		}
-		const found = await resolveServerBinary(spec.binary, rootDir, stopDir, extraBinDirs);
-		binaryCache.set(key, found ?? null);
-		return found;
+		return resolveServerBinaryCandidates(spec.binary, rootDir, stopDir, extraBinDirs);
 	};
 
 	const evictIfNeeded = async (): Promise<void> => {
@@ -238,23 +238,41 @@ export function createLspDiagnosticsManager(options?: LspManagerOptions) {
 			return inFlight;
 		}
 
+		const generation = shutdownGeneration;
 		const createPromise = (async (): Promise<LspClient | undefined> => {
-			const binaryPath = await getBinaryPath(spec, rootDir, stopDir);
-			if (!binaryPath) return undefined;
+			const candidates = await getBinaryCandidates(spec, rootDir, stopDir);
+			if (candidates.length === 0) {
+				if (generation === shutdownGeneration) binaryCache.set(poolKey, null);
+				return undefined;
+			}
 
 			await evictIfNeeded();
-			const client = new LspClient({
-				spec,
-				rootDir,
-				binaryPath,
-				initTimeoutMs: options?.initTimeoutMs,
-				warmWaitMs: options?.warmWaitMs,
-				coldWaitMs: options?.coldWaitMs,
-				navTimeoutMs: options?.navTimeoutMs,
-			});
-			clients.set(poolKey, client);
-			ensureReaper();
-			return client;
+			for (const binaryPath of candidates) {
+				if (generation !== shutdownGeneration) return undefined;
+				const client = new LspClient({
+					spec,
+					rootDir,
+					binaryPath,
+					initTimeoutMs: options?.initTimeoutMs,
+					warmWaitMs: options?.warmWaitMs,
+					coldWaitMs: options?.coldWaitMs,
+					navTimeoutMs: options?.navTimeoutMs,
+				});
+				if (await client.ensureReady()) {
+					if (generation !== shutdownGeneration) {
+						await client.shutdown();
+						return undefined;
+					}
+					binaryCache.set(poolKey, binaryPath);
+					clients.set(poolKey, client);
+					ensureReaper();
+					return client;
+				}
+				await client.shutdown();
+			}
+
+			if (generation === shutdownGeneration) binaryCache.set(poolKey, null);
+			return undefined;
 		})();
 
 		pendingClients.set(poolKey, createPromise);
@@ -284,9 +302,9 @@ export function createLspDiagnosticsManager(options?: LspManagerOptions) {
 		modifiedPaths: readonly string[],
 		deletedPaths: readonly string[] = [],
 	): Promise<LspCheckResult> => {
-		const errorsByFile = new Map<string, string[]>();
+		const byFile = new Map<string, DiagnosticResult<string>>();
 		if (process.env[LSP_DIAGNOSTICS_DISABLE_ENV] === "0") {
-			return { errorsByFile };
+			return { byFile };
 		}
 
 		if (deletedPaths.length > 0) {
@@ -303,27 +321,25 @@ export function createLspDiagnosticsManager(options?: LspManagerOptions) {
 			),
 		].slice(0, maxFiles);
 
-		if (uniqueAbsPaths.length === 0) {
-			return { errorsByFile };
-		}
-
 		const allLines: string[] = [];
 		await Promise.all(
 			uniqueAbsPaths.map(async (absPath) => {
 				const client = await getOrCreateClient(normalizedCwd, absPath);
-				if (!client) return;
-				const items = await client.diagnoseFile(absPath);
-				if (items.length === 0) return;
+				const result = await client?.diagnoseFile(absPath);
+				if (!result?.ok) {
+					byFile.set(absPath, { ok: false });
+					return;
+				}
 
 				const displayPath = formatDisplayPath(normalizedCwd, absPath);
-				const fileLines = items.map((item) => formatDiagnosticLine(displayPath, item));
-				errorsByFile.set(absPath, fileLines);
+				const fileLines = result.items.map((item) => formatDiagnosticLine(displayPath, item));
+				byFile.set(absPath, { ok: true, items: fileLines });
 				allLines.push(...fileLines);
 			}),
 		);
 
 		if (allLines.length === 0) {
-			return { errorsByFile };
+			return { byFile };
 		}
 
 		allLines.sort();
@@ -334,7 +350,7 @@ export function createLspDiagnosticsManager(options?: LspManagerOptions) {
 		if (body.length > maxChars) {
 			body = `${body.slice(0, maxChars)}... [truncated]`;
 		}
-		return { block: `[LSP Diagnostics]\n${body}`, errorsByFile };
+		return { block: `[LSP Diagnostics]\n${body}`, byFile };
 	};
 
 	return {
@@ -426,6 +442,7 @@ export function createLspDiagnosticsManager(options?: LspManagerOptions) {
 		},
 
 		async shutdownAll(): Promise<void> {
+			shutdownGeneration++;
 			if (reaperTimer) {
 				clearInterval(reaperTimer);
 				reaperTimer = undefined;

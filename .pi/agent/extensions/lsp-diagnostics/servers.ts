@@ -9,6 +9,8 @@ export interface LspServerSpec {
 	readonly rootMarkers: readonly string[];
 	readonly binary: string;
 	readonly args: readonly string[];
+	readonly coldWaitMs?: number;
+	readonly warmWaitMs?: number;
 	readonly languageIdForExtension: (ext: string) => string;
 }
 
@@ -42,6 +44,8 @@ export const DEFAULT_LSP_SERVERS: readonly LspServerSpec[] = [
 		rootMarkers: ["Cargo.toml"],
 		binary: "rust-analyzer",
 		args: [],
+		coldWaitMs: 12_000,
+		warmWaitMs: 5_000,
 		languageIdForExtension() {
 			return "rust";
 		},
@@ -145,18 +149,28 @@ function getMasonBinDirs(): string[] {
 	return [...new Set(dirs)];
 }
 
-export async function resolveServerBinary(
+export async function resolveServerBinaryCandidates(
 	binary: string,
 	startDir: string,
 	stopDir: string,
 	extraBinDirs: readonly string[] = [],
-): Promise<string | undefined> {
+): Promise<string[]> {
+	const candidates: string[] = [];
+	const seen = new Set<string>();
+	const addIfExecutable = async (candidate: string): Promise<void> => {
+		const resolved = resolve(candidate);
+		if (seen.has(resolved)) return;
+		if (await isExecutable(resolved)) {
+			seen.add(resolved);
+			candidates.push(resolved);
+		}
+	};
+
 	// 1. Project-local node_modules/.bin
 	let current = resolve(startDir);
 	const stop = resolve(stopDir);
 	while (true) {
-		const candidate = join(current, "node_modules", ".bin", binary);
-		if (await isExecutable(candidate)) return candidate;
+		await addIfExecutable(join(current, "node_modules", ".bin", binary));
 		if (current === stop) break;
 		const parent = dirname(current);
 		if (parent === current) break;
@@ -166,17 +180,25 @@ export async function resolveServerBinary(
 	// 2. PATH
 	const pathDirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
 	for (const dir of pathDirs) {
-		const candidate = join(dir, binary);
-		if (await isExecutable(candidate)) return candidate;
+		await addIfExecutable(join(dir, binary));
 	}
 
-	// 3. Mason & caller-supplied fallback bin dirs
+	// 3. Caller-supplied fallback bin dirs & Mason
 	for (const dir of [...extraBinDirs, ...getMasonBinDirs()]) {
-		const candidate = join(dir, binary);
-		if (await isExecutable(candidate)) return candidate;
+		await addIfExecutable(join(dir, binary));
 	}
 
-	return undefined;
+	return candidates;
+}
+
+export async function resolveServerBinary(
+	binary: string,
+	startDir: string,
+	stopDir: string,
+	extraBinDirs: readonly string[] = [],
+): Promise<string | undefined> {
+	const candidates = await resolveServerBinaryCandidates(binary, startDir, stopDir, extraBinDirs);
+	return candidates[0];
 }
 
 export function matchServerSpec(

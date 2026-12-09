@@ -9,6 +9,8 @@ test("explore model routing, CLI flags, and JSONL parsing behave deterministical
 		{ provider: "openai-codex", id: "gpt-6-luna" },
 		{ provider: "openai-codex", id: "gpt-5.4" },
 		{ provider: "openai-codex", id: "gpt-5.4-mini" },
+		{ provider: "openai-codex-2", id: "gpt-6.2-sol" },
+		{ provider: "openai-codex-2", id: "gpt-6.2-astra" },
 		{ provider: "claude-bridge", id: "claude-opus-5-5" },
 		{ provider: "claude-bridge", id: "claude-sonnet-5-5" },
 		{ provider: "antigravity-acp", id: "gemini-4-neon" },
@@ -18,6 +20,9 @@ test("explore model routing, CLI flags, and JSONL parsing behave deterministical
 
 	const codexChoice = selectExploreModel({ provider: "openai-codex", id: "gpt-6.2-sol" }, available);
 	assert.deepEqual(codexChoice, { provider: "openai-codex", id: "gpt-6.2-astra" });
+
+	const codex2Choice = selectExploreModel({ provider: "openai-codex-2", id: "gpt-6.2-sol" }, available);
+	assert.deepEqual(codex2Choice, { provider: "openai-codex-2", id: "gpt-6.2-astra" });
 
 	const gpt5Choice = selectExploreModel({ provider: "openai-codex", id: "gpt-5.4" }, available);
 	assert.deepEqual(gpt5Choice, { provider: "openai-codex", id: "gpt-5.4-mini" });

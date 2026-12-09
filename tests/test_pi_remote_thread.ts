@@ -1,8 +1,10 @@
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { readFileSync, existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,7 +20,7 @@ import {
 import { attachmentBytes, Handoffs, replyFrom } from "../.pi/agent/extensions/remote-thread/handoff.ts";
 import { Mailbox, mailbox } from "../.pi/agent/extensions/remote-thread/mailbox.mjs";
 import { NativeInbox, NativeThreads, REPLY_TYPE } from "../.pi/agent/extensions/remote-thread/native.ts";
-import { parseMachines, shellArgument } from "../.pi/agent/extensions/remote-thread/transport.ts";
+import { callBridge, parseMachines, shellArgument, stage } from "../.pi/agent/extensions/remote-thread/transport.ts";
 
 test("Pi delegation cannot use the nohup/PID polling recipe", () => {
 	for (const command of [
@@ -127,6 +129,16 @@ test("outbox, queued inbox, and completed reply survive reopening both stores", 
 		assert.throws(() => inbox.accept(envelope), /unknown/);
 		inbox.rememberThread(thread);
 		assert.equal(inbox.accept(envelope)?.status, "queued");
+		const conflicts = [
+			{ source: randomUUID() },
+			{ text: "a different task" },
+			{ filename: "different.txt" },
+			{ attachment: "Ynll" },
+			{ filename: null, attachment: null },
+		];
+		for (const change of conflicts) {
+			assert.throws(() => inbox.accept({ ...envelope, ...change }), /conflicts with the existing envelope/);
+		}
 		inbox.close();
 		inbox = new Mailbox(b);
 		assert.equal(inbox.accept(envelope)?.status, "queued");
@@ -140,6 +152,9 @@ test("outbox, queued inbox, and completed reply survive reopening both stores", 
 		const result = inbox.accept(envelope)!;
 		assert.equal(result.status, "completed");
 		assert.equal(result.reply, "read hi");
+		for (const change of conflicts) {
+			assert.throws(() => inbox.accept({ ...envelope, ...change }), /conflicts with the existing envelope/);
+		}
 		assert.equal(inbox.claim(session, owner), undefined);
 		out.updateOutgoing(source, id, "pending", result.status, result.reply, 0);
 		out.close();
@@ -212,7 +227,8 @@ test("cancellation is idempotent, cannot cancel another sender's request, and lo
 		store.accept({ session, id, source, text: "do not deliver" });
 		assert.equal(store.cancel(session, id, randomUUID()), null);
 		assert.equal(store.cancel(session, id, source)?.status, "cancelled");
-		assert.equal(store.accept({ session, id, source, text: "do not replay" })?.status, "cancelled");
+		assert.equal(store.accept({ session, id, source, text: "do not deliver" })?.status, "cancelled");
+		assert.throws(() => store.accept({ session, id, source, text: "do not replay" }), /conflicts/);
 		assert.equal(store.claim(session, owner), undefined);
 		const working = randomUUID();
 		store.accept({ session, id: working, source, text: "already claimed" });
@@ -270,7 +286,10 @@ test("one standalone worker resumes a lazy session with its original options, th
 		await call({ op: "mail_status", ...envelope });
 	});
 	await pause(5100); // Retry time has passed, but the OS lock is still held before registration.
-	await Promise.all(Array.from({ length: 4 }, () => call({ op: "mail_status", ...envelope })));
+	assert.equal(store.wakeCandidate(session, Date.now())?.attempts, 1);
+	const pending = await Promise.all(Array.from({ length: 4 }, () => call<{ status: string }>({ op: "mail_status", ...envelope })));
+	assert.ok(pending.every(result => result.status === "queued"));
+	assert.equal(store.wakeCandidate(session, Date.now())?.attempts, 1);
 	assert.equal(boots().length, 2);
 	assert.deepEqual(boots()[1]!.args, ["--mode", "rpc", "--session-id", session, "--name", "Worker test", "--model", "test/original", "--thinking", "high"]);
 	await rm(hold);
@@ -289,6 +308,118 @@ test("one standalone worker resumes a lazy session with its original options, th
 	await writeFile(join(bin, "pi"), "#!/bin/sh\nexit 1\n");
 	await assert.rejects(call({ op: "launch", mode: "standalone", title: "Failed start" }),
 		/Standalone Pi worker exited before registration \(exit code 1\)/);
+});
+
+test("local staging is private and cleans up after an abort or write failure", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "pi-stage-test."));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const prev = process.env.TMPDIR;
+	process.env.TMPDIR = dir;
+	t.after(() => {
+		if (prev === undefined) delete process.env.TMPDIR;
+		else process.env.TMPDIR = prev;
+	});
+	const local = { name: "local" };
+	const abort = new AbortController();
+	const staging = stage(local, Buffer.from("artifact"), abort.signal);
+	abort.abort(new Error("staging cancelled"));
+	await assert.rejects(staging, /staging cancelled/);
+	assert.deepEqual(await readdir(dir), []);
+	await assert.rejects(stage(local, null as unknown as Buffer), { code: "ERR_INVALID_ARG_TYPE" });
+	assert.deepEqual(await readdir(dir), []);
+
+	const path = await stage(local, Buffer.from("artifact"));
+	assert.equal(readFileSync(path, "utf8"), "artifact");
+	assert.equal((await stat(path)).mode & 0o777, 0o600);
+	assert.equal((await stat(join(path, ".."))).mode & 0o777, 0o700);
+});
+
+test("linked transport deadlines bound trickling replies and abort an in-flight call", async (t) => {
+	const alias = `test-${randomUUID().slice(0, 24)}`;
+	const root = `/tmp/pi-threads-v1-${process.getuid!()}`;
+	await mkdir(root, { mode: 0o700, recursive: true });
+	const sockets = new Set<Socket>();
+	const server = createServer({ allowHalfOpen: true }, socket => {
+		sockets.add(socket);
+		socket.on("error", () => {});
+		socket.once("close", () => sockets.delete(socket));
+		socket.resume();
+		const tick = setInterval(() => socket.write(" "), 10);
+		socket.once("close", () => clearInterval(tick));
+	});
+	server.listen(join(root, `route-${alias}.sock`));
+	await once(server, "listening");
+	t.after(async () => {
+		for (const socket of sockets) socket.destroy();
+		await new Promise<void>(resolve => server.close(() => resolve()));
+	});
+
+	const peer = { name: "peer", via: alias };
+	await assert.rejects(callBridge(peer, { op: "info" }, undefined, 75), /bridge timed out/i);
+	const controller = new AbortController();
+	const connecting = once(server, "connection");
+	const request = callBridge(peer, { op: "info" }, controller.signal, 3_000);
+	await connecting;
+	controller.abort(new Error("stopped waiting"));
+	await assert.rejects(request, /stopped waiting/);
+});
+
+test("Herdr blocker updates are keyed and idempotent", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "pi-herdr-state."));
+	const socketPath = join(dir, "herdr.sock");
+	const reports: { state: string; message?: string }[] = [];
+	const server = createServer(socket => {
+		let line = "";
+		socket.on("data", chunk => {
+			line += chunk;
+			if (!line.endsWith("\n")) return;
+			const report = JSON.parse(line);
+			if (report.method === "pane.report_agent") reports.push(report.params);
+			socket.end("{}\n");
+		});
+	});
+	server.listen(socketPath);
+	await once(server, "listening");
+	t.after(async () => {
+		await new Promise<void>(resolve => server.close(() => resolve()));
+		await rm(dir, { recursive: true, force: true });
+	});
+	const env = { HERDR_ENV: "1", HERDR_SOCKET_PATH: socketPath, HERDR_PANE_ID: "pane" };
+	for (const [name, value] of Object.entries(env)) {
+		const previous = process.env[name];
+		process.env[name] = value;
+		t.after(() => {
+			if (previous === undefined) delete process.env[name];
+			else process.env[name] = previous;
+		});
+	}
+
+	const { default: registerHerdr } = await import("../.pi/agent/extensions/herdr-agent-state.ts");
+	const handlers = new Map<string, (...args: any[]) => unknown>();
+	const on = (name: string, handler: (...args: any[]) => unknown) => handlers.set(name, handler);
+	registerHerdr({ on, events: { on } });
+	const start = handlers.get("session_start")!;
+	const block = handlers.get("herdr:blocked")!;
+	const ctx = { mode: "tui", isIdle: () => true };
+	await start({}, ctx);
+	await eventually(() => reports.at(-1)?.state === "idle");
+	handlers.get("agent_start")!({}, ctx);
+	await eventually(() => reports.at(-1)?.state === "working");
+	block({ id: "a", label: "approval", active: true });
+	block({ id: "a", label: "approval", active: true });
+	await eventually(() => reports.at(-1)?.message === "approval");
+	block({ source: "b", label: "peer", active: true });
+	await eventually(() => reports.at(-1)?.message === "peer");
+	block({ source: "b", active: false });
+	block({ source: "b", active: false });
+	block({ id: "unknown", active: false });
+	await eventually(() => reports.at(-1)?.message === "approval");
+	block({ id: "a", active: false });
+	await eventually(() => reports.at(-1)?.state === "working");
+	handlers.get("agent_settled")!({}, ctx);
+	await eventually(() => reports.at(-1)?.state === "idle");
+	assert.deepEqual(reports.map(({ state, message }) => message ?? state),
+		["idle", "working", "approval", "peer", "approval", "working", "idle"]);
 });
 
 test("a wait timeout bounds even a stalled refresh and does not cancel shared delivery", async () => {

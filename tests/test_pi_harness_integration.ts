@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -53,6 +53,7 @@ interface ScriptedSessionOptions {
 	readonly cwd: string;
 	readonly extensions: readonly string[];
 	readonly modelId?: string;
+	readonly mode?: "json" | "rpc";
 }
 
 async function createScriptedSession(options: ScriptedSessionOptions) {
@@ -112,7 +113,7 @@ async function createScriptedSession(options: ScriptedSessionOptions) {
 	});
 
 	const errors: unknown[] = [...extensionsResult.errors];
-	await session.bindExtensions({ mode: "rpc", onError: (e: unknown) => errors.push(e) });
+	await session.bindExtensions({ mode: options.mode ?? "rpc", onError: (e: unknown) => errors.push(e) });
 	assert.equal(errors.length, 0, `extension load errors: ${JSON.stringify(errors)}`);
 
 	const toolResults: CapturedToolResult[] = [];
@@ -140,6 +141,23 @@ async function createScriptedSession(options: ScriptedSessionOptions) {
 
 	return { session, faux, piAi, toolResults, cleanup };
 }
+
+test("sessionless RPC and JSON sessions omit remote_thread from active tools", async (t) => {
+	if (!PI_SCOPE_DIR) return t.skip("Pi installation not found");
+	const dir = await mkdtemp(join(tmpdir(), "pi-int-headless-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	for (const mode of ["rpc", "json"] as const) {
+		const { session, cleanup } = await createScriptedSession({
+			cwd: dir, mode, extensions: [join(EXT_DIR, "remote-thread/index.ts")],
+		});
+		try {
+			assert.ok(session.getAllTools().some((tool: { name: string }) => tool.name === "remote_thread"));
+			assert.ok(!session.getActiveToolNames().includes("remote_thread"), mode);
+		} finally {
+			await cleanup();
+		}
+	}
+});
 
 test("integration 1: scripted multi-turn patch routing, read-dedup stubbing, and edit invalidation", async (t) => {
 	if (!PI_SCOPE_DIR) return t.skip("Pi installation not found");
@@ -440,4 +458,184 @@ test("integration 5: prompt-cache prefix stays byte-for-byte immutable across mu
 			);
 		}
 	}
+});
+
+test("integration 6: Rust LSP workflow gates standalone .rs, enables Cargo lsp tool, reports rustc errors on patch, and enforces settle-guard", async (t) => {
+	if (!PI_SCOPE_DIR) return t.skip("Pi installation not found");
+
+	// Part A: standalone .rs directory without Cargo.toml -> lsp tool gated off.
+	const standaloneDir = await mkdtemp(join(tmpdir(), "pi-int-rust-standalone-"));
+	t.after(() => rm(standaloneDir, { recursive: true, force: true }));
+	await writeFile(join(standaloneDir, "main.rs"), "fn main() {}\n", "utf8");
+
+	const standaloneSession = await createScriptedSession({
+		cwd: standaloneDir,
+		extensions: [HARNESS_EXT, LSP_EXT],
+	});
+	try {
+		assert.equal(standaloneSession.session.getActiveToolNames().includes("lsp"), false);
+	} finally {
+		await standaloneSession.cleanup();
+	}
+
+	// Part B: Cargo project -> lsp tool active, navigation works, broken patch triggers rustc diagnostics + settle-guard retry.
+	const rustDir = await mkdtemp(join(tmpdir(), "pi-int-rust-cargo-"));
+	t.after(() => rm(rustDir, { recursive: true, force: true }));
+	await mkdir(join(rustDir, "src"), { recursive: true });
+	await writeFile(
+		join(rustDir, "Cargo.toml"),
+		'[package]\nname = "int_rust_lsp"\nversion = "0.1.0"\nedition = "2021"\n',
+		"utf8",
+	);
+	await writeFile(
+		join(rustDir, "src", "main.rs"),
+		'fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\nfn main() {\n    println!("{}", add(1, 2));\n}\n',
+		"utf8",
+	);
+
+	const rustSession = await createScriptedSession({
+		cwd: rustDir,
+		extensions: [HARNESS_EXT, LSP_EXT],
+	});
+	t.after(rustSession.cleanup);
+
+	if (!rustSession.session.getActiveToolNames().includes("lsp")) {
+		return t.skip("rust-analyzer not installed");
+	}
+
+	let settlePromptsSeen = 0;
+	rustSession.faux.setResponses([
+		// 1. Exercise lsp tool navigation inside the agent session.
+		rustSession.piAi.fauxAssistantMessage(
+			rustSession.piAi.fauxToolCall("lsp", { action: "symbols", path: "src/main.rs" }),
+		),
+		rustSession.piAi.fauxAssistantMessage(
+			rustSession.piAi.fauxToolCall("lsp", { action: "hover", path: "src/main.rs", line: 1, symbol: "add" }),
+		),
+		// 2. Read and patch in a borrow-checker error (E0382).
+		rustSession.piAi.fauxAssistantMessage(rustSession.piAi.fauxToolCall("read", { path: "src/main.rs" })),
+		rustSession.piAi.fauxAssistantMessage(
+			rustSession.piAi.fauxToolCall("patch", {
+				patch: [
+					"*** Begin Patch",
+					"*** Update File: src/main.rs",
+					"@@",
+					" fn main() {",
+					'-    println!("{}", add(1, 2));',
+					'+    let s = String::from("hi");',
+					"+    let _moved = s;",
+					'+    println!("{} {}", s, add(1, 2));',
+					" }",
+					"*** End Patch",
+				].join("\n"),
+			}),
+		),
+		// 3. Premature completion -> settle-guard must intercept!
+		rustSession.piAi.fauxAssistantMessage("Done!"),
+		// 4. Fix the borrow error on the forced continuation turn.
+		(context: { messages: Array<{ role?: string; content?: unknown }> }) => {
+			const serialized = JSON.stringify(context.messages);
+			if (/LSP error|unresolved/i.test(serialized)) settlePromptsSeen++;
+			return rustSession.piAi.fauxAssistantMessage(
+				rustSession.piAi.fauxToolCall("patch", {
+					patch: [
+						"*** Begin Patch",
+						"*** Update File: src/main.rs",
+						"@@",
+						'     let s = String::from("hi");',
+						"-    let _moved = s;",
+						'     println!("{} {}", s, add(1, 2));',
+						"*** End Patch",
+					].join("\n"),
+				}),
+			);
+		},
+		rustSession.piAi.fauxAssistantMessage("Fixed Rust borrow error."),
+	]);
+
+	await rustSession.session.prompt("Inspect and update src/main.rs");
+
+	const lspResults = rustSession.toolResults.filter((r) => r.toolName === "lsp");
+	assert.equal(lspResults.length, 2);
+	assert.match(lspResults[0]!.text, /function add/);
+	assert.match(lspResults[1]!.text, /fn add\(a: i32, b: i32\) -> i32/);
+
+	const patches = rustSession.toolResults.filter((r) => r.toolName === "patch");
+	assert.equal(patches.length, 2);
+	assert.match(patches[0]!.text, /\[LSP Diagnostics\]/);
+	assert.match(patches[0]!.text, /E0382/);
+	assert.doesNotMatch(patches[1]!.text, /\[LSP Diagnostics\]/);
+	assert.equal(settlePromptsSeen, 1, "expected settle-guard to intercept unresolved Rust E0382 error");
+	assert.equal(rustSession.faux.state.callCount, 7);
+});
+
+test("integration 7: edit and write tools on non-patch models attach LSP diagnostics and trigger settle-guard", async (t) => {
+	if (!PI_SCOPE_DIR) return t.skip("Pi installation not found");
+
+	const tsDir = await mkdtemp(join(tmpdir(), "pi-int-edit-write-lsp-"));
+	t.after(() => rm(tsDir, { recursive: true, force: true }));
+	await writeFile(
+		join(tsDir, "tsconfig.json"),
+		JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true, noEmit: true } }),
+		"utf8",
+	);
+
+	// Non-GPT-5/6 model keeps built-in edit + write tools instead of routing to patch.
+	const sessionCtx = await createScriptedSession({
+		cwd: tsDir,
+		extensions: [HARNESS_EXT, LSP_EXT],
+		modelId: "claude-sonnet-4-6-faux",
+	});
+	t.after(sessionCtx.cleanup);
+
+	const activeTools = sessionCtx.session.getActiveToolNames();
+	if (!activeTools.includes("lsp")) {
+		return t.skip("typescript-language-server not installed");
+	}
+	assert.ok(activeTools.includes("write"), "expected write tool active for non-patch model");
+	assert.ok(activeTools.includes("edit"), "expected edit tool active for non-patch model");
+
+	let settlePromptsSeen = 0;
+	sessionCtx.faux.setResponses([
+		// 1. Write a new file with a type error -> write tool_result should attach [LSP Diagnostics].
+		sessionCtx.piAi.fauxAssistantMessage(
+			sessionCtx.piAi.fauxToolCall("write", {
+				path: "greeter.ts",
+				content: 'export function greet(name: string): number {\n  return "hello " + name;\n}\n',
+			}),
+		),
+		// 2. Try to settle without fixing -> settle-guard forces continuation!
+		sessionCtx.piAi.fauxAssistantMessage("Created greeter.ts."),
+		// 3. Fix via edit tool -> diagnostics should clear.
+		(context: { messages: Array<{ role?: string; content?: unknown }> }) => {
+			const serialized = JSON.stringify(context.messages);
+			if (/LSP error|unresolved/i.test(serialized)) settlePromptsSeen++;
+			return sessionCtx.piAi.fauxAssistantMessage(
+				sessionCtx.piAi.fauxToolCall("edit", {
+					path: "greeter.ts",
+					edits: [
+						{
+							oldText: "export function greet(name: string): number {",
+							newText: "export function greet(name: string): string {",
+						},
+					],
+				}),
+			);
+		},
+		sessionCtx.piAi.fauxAssistantMessage("Fixed return type."),
+	]);
+
+	await sessionCtx.session.prompt("Create greeter.ts");
+
+	const writeResults = sessionCtx.toolResults.filter((r) => r.toolName === "write");
+	assert.equal(writeResults.length, 1);
+	assert.match(writeResults[0]!.text, /\[LSP Diagnostics\]/);
+
+	const editResults = sessionCtx.toolResults.filter((r) => r.toolName === "edit");
+	assert.equal(editResults.length, 1);
+	assert.equal(editResults[0]!.isError, false);
+	assert.doesNotMatch(editResults[0]!.text, /\[LSP Diagnostics\]/);
+
+	assert.equal(settlePromptsSeen, 1, "expected settle-guard to intercept unresolved write LSP error");
+	assert.equal(sessionCtx.faux.state.callCount, 4);
 });

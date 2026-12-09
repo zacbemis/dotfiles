@@ -79,10 +79,10 @@ export default function (pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "lsp",
 		label: "lsp",
-		description: "Semantic code navigation via warm project LSPs: definition, references, hover, or document symbols.",
-		promptSnippet: "Look up symbol definition, references, hover type, or file outline via project LSP",
+		description: "Project LSP queries: definition, references, hover, or document symbols.",
+		promptSnippet: "Navigate symbols and inspect types",
 		promptGuidelines: [
-			"Use lsp for exact definitions, references, hover types, or symbol outlines in typed repos instead of broad grep + full-file reads.",
+			"Prefer lsp to broad text searches for exact symbols and types in typed projects.",
 		],
 		parameters: lspSchema,
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -131,7 +131,7 @@ export default function (pi: ExtensionAPI): void {
 		if (modified.length === 0 && deleted.length === 0) return;
 
 		const result = await manager.checkFilesDetailed(ctx.cwd, modified, deleted);
-		settleGuard.recordCheckResult(ctx.cwd, modified, deleted, result.errorsByFile);
+		settleGuard.recordCheckResult(ctx.cwd, deleted, result);
 
 		if (!result.block) return;
 

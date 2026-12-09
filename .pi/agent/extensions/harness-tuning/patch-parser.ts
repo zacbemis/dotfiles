@@ -380,7 +380,8 @@ export function applyUpdateChunks(originalContent: string, path: string, chunks:
 		}
 
 		if (chunk.oldLines.length === 0) {
-			replacements.push([lines.length, 0, chunk.newLines]);
+			const insertIdx = chunk.changeContext && !chunk.endOfFile ? cursor : lines.length;
+			replacements.push([insertIdx, 0, chunk.newLines]);
 			continue;
 		}
 

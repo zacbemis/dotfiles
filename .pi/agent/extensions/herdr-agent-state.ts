@@ -182,15 +182,14 @@ export default function (pi) {
   }
 
   let agentActive = false;
-  let blockedCount = 0;
-  let blockedMessage: string | undefined;
+  const blockers = new Map<unknown, string | undefined>();
   let lastState: AgentState | undefined;
   let lastMessage: string | undefined;
   let rootSession = false;
 
   function desiredState() {
-    if (blockedCount > 0) {
-      return { state: "blocked" as const, message: blockedMessage };
+    if (blockers.size > 0) {
+      return { state: "blocked" as const, message: [...blockers.values()].at(-1) };
     }
     if (agentActive) {
       return { state: "working" as const, message: undefined };
@@ -212,27 +211,20 @@ export default function (pi) {
     if (!rootSession) {
       return;
     }
-    if (!data?.active) {
-      blockedCount = Math.max(0, blockedCount - 1);
-      if (blockedCount === 0) {
-        blockedMessage = undefined;
-      }
-      publishState();
-      return;
-    }
-
-    blockedCount += 1;
-    blockedMessage = data.label;
+    const key = data?.id ?? data?.source ?? data?.label ?? "default";
+    if (data?.active) blockers.set(key, data.label);
+    else blockers.delete(key);
     publishState();
   });
 
   pi.on("session_start", async (event, ctx) => {
     // TUI only: RPC/JSON/print modes are headless (no PTY herdr can display),
     // and RPC still reports hasUI=true, so mode is the reliable gate.
-    if (ctx?.mode !== "tui") {
+    rootSession = ctx?.mode === "tui";
+    blockers.clear();
+    if (!rootSession) {
       return;
     }
-    rootSession = true;
     updateSessionRef(ctx);
     await reportSession(event?.reason);
     // A reload can replace this extension mid-run without emitting another agent_start.

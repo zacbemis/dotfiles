@@ -19,12 +19,10 @@ export default function (pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: EXPLORE_TOOL_NAME,
 		label: "explore",
-		description:
-			"Run an isolated read-only subagent to understand a project, survey multiple directories/files (6+ files), or gather broad context without filling main context. Prefer parallel explore calls by area for whole-project onboarding; use read/grep/find/lsp directly for narrow lookups or 1-5 specific files.",
-		promptSnippet:
-			"Run an isolated read-only subagent for project understanding, multi-file surveys (6+ files), or codebase discovery without filling main context",
+		description: "Read-only subagent for broad discovery in large repos (30+ files / 10+ reads); use find/grep/read/lsp first for small repos or focused tasks.",
+		promptSnippet: "Survey large codebases without filling main context",
 		promptGuidelines: [
-			"Use explore (or parallel explore calls by area) whenever you need to understand a project, survey multiple directories, or inspect more than ~5 files—never chain many sequential read/view_file calls in the main thread. Use read/grep/find/lsp directly for targeted lookups or 1-5 specific files.",
+			"Unless asked to use explore, check repo size with find/grep before calling it. Reserve explore for large repos (30+ files) or broad cross-subsystem surveys needing 10+ file reads; use read/grep/find/lsp directly for small repos or tracing a specific bug, symbol, or refactor.",
 		],
 		parameters: exploreSchema,
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {

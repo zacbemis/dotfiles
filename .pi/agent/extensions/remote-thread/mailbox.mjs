@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +11,7 @@ const MAX_ATTACHMENT = 1024 * 1024;
 const MAX_WAKE_ATTEMPTS = 3;
 const WAKE_BACKOFF_MS = 5000;
 const WAKE_FAILED = 'The receiving Pi could not restart after three attempts. Open it manually or launch a new thread.';
+const attachmentHash = attachment => attachment == null ? null : createHash('sha256').update(attachment).digest('hex');
 
 export function validateEnvelope({ id, session, source, text, attachment, filename }) {
 	if (!validId(id) || !validId(session) || !validId(source) || source === session || typeof text !== 'string' ||
@@ -42,6 +44,7 @@ export class Mailbox {
 			);
 			CREATE TABLE IF NOT EXISTS inbox (
 				session TEXT NOT NULL, id TEXT NOT NULL, source TEXT NOT NULL, text TEXT NOT NULL, attachment TEXT, filename TEXT,
+				attachment_hash TEXT,
 				state TEXT NOT NULL DEFAULT 'queued', owner TEXT, reply TEXT, created INTEGER NOT NULL,
 				PRIMARY KEY(session, id)
 			);
@@ -66,6 +69,15 @@ export class Mailbox {
 			const current = columns();
 			for (const [name, type] of additions) {
 				if (!current.has(name)) this.#db.exec(`ALTER TABLE threads ADD COLUMN ${name} ${type}`);
+			}
+		});
+		const hasAttachmentHash = () => this.#sql('PRAGMA table_info(inbox)').all().some(({ name }) => name === 'attachment_hash');
+		if (!hasAttachmentHash()) this.#transaction(() => {
+			if (hasAttachmentHash()) return;
+			this.#db.exec('ALTER TABLE inbox ADD COLUMN attachment_hash TEXT');
+			const update = this.#sql('UPDATE inbox SET attachment_hash=? WHERE session=? AND id=?');
+			for (const row of this.#sql('SELECT session,id,attachment FROM inbox WHERE attachment IS NOT NULL').iterate()) {
+				update.run(attachmentHash(row.attachment), row.session, row.id);
 			}
 		});
 		this.#db.exec(`CREATE TRIGGER IF NOT EXISTS reset_wake_after_claim
@@ -153,9 +165,14 @@ export class Mailbox {
 		validateEnvelope(envelope);
 		const { session, id, source, text, attachment, filename } = envelope;
 		if (!this.#sql('SELECT 1 FROM threads WHERE session=?').get(session)) throw new Error('The native Pi session is unknown on this machine. Open or resume it once to register it.');
-		this.#sql(`INSERT INTO inbox (session,id,source,text,attachment,filename,created) VALUES (?,?,?,?,?,?,?) ON CONFLICT(session,id) DO NOTHING`)
-			.run(session, id, source, text, attachment ?? null, filename ?? null, Date.now());
-		return this.incoming(session, id, source);
+		const hash = attachmentHash(attachment);
+		this.#sql(`INSERT INTO inbox (session,id,source,text,attachment,filename,attachment_hash,created) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(session,id) DO NOTHING`)
+			.run(session, id, source, text, attachment ?? null, filename ?? null, hash, Date.now());
+		const row = this.#sql('SELECT source,text,filename,attachment_hash,state AS status,reply FROM inbox WHERE session=? AND id=?').get(session, id);
+		if (row.source !== source || row.text !== text || row.filename !== (filename ?? null) || row.attachment_hash !== hash) {
+			throw new Error('Peer request conflicts with the existing envelope for this receipt.');
+		}
+		return { status: row.status, reply: row.reply };
 	}
 
 	incoming(session, id, source) {

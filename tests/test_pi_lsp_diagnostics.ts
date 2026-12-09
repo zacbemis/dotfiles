@@ -15,6 +15,7 @@ import {
 	hasConfiguredLspWorkspace,
 	type LspServerSpec,
 	resolveServerBinary,
+	resolveServerBinaryCandidates,
 } from "../.pi/agent/extensions/lsp-diagnostics/servers.ts";
 import {
 	createLspSettleGuard,
@@ -274,35 +275,41 @@ test("resolveLineColumn0 and LSP settle guard behave deterministically and nudge
 	const guard = createLspSettleGuard();
 	const cwd = "/tmp/workspace";
 	const badAbs = "/tmp/workspace/src/a.ts";
+	const errors = {
+		block: "[LSP Diagnostics]\nsrc/a.ts:1:1 error bad",
+		byFile: new Map([[badAbs, { ok: true as const, items: ["src/a.ts:1:1 error bad"] }]]),
+	};
 
-	guard.recordCheckResult(cwd, ["src/a.ts"], [], new Map([[badAbs, ["src/a.ts:1:1 error bad"]]]));
+	guard.recordCheckResult(cwd, [], errors);
 	assert.equal(guard.unresolvedCount, 1);
 
 	// Recheck confirms error still exists -> returns one nudge.
-	const nudge1 = await guard.buildSettleNudge(cwd, async () => ({
-		block: "[LSP Diagnostics]\nsrc/a.ts:1:1 error bad",
-		errorsByFile: new Map([[badAbs, ["src/a.ts:1:1 error bad"]]]),
-	}));
+	const nudge1 = await guard.buildSettleNudge(cwd, async () => errors);
 	assert.match(nudge1 ?? "", /resolve the remaining LSP error/);
 	assert.match(nudge1 ?? "", /src\/a\.ts:1:1 error bad/);
 
 	// Second settle in same turn does not loop.
-	const nudge2 = await guard.buildSettleNudge(cwd, async () => {
-		throw new Error("should not recheck after nudging once in same turn");
-	});
+	let rechecked = false;
+	const nudge2 = await guard.buildSettleNudge(cwd, async () => { rechecked = true; return errors; });
 	assert.equal(nudge2, undefined);
+	assert.equal(rechecked, false);
 
 	// New turn resets nudge cap; if recheck finds errors resolved, returns undefined.
 	guard.resetTurn();
-	guard.recordCheckResult(cwd, ["src/a.ts"], [], new Map([[badAbs, ["src/a.ts:1:1 error bad"]]]));
+	guard.recordCheckResult(cwd, [], errors);
+	const failure = { byFile: new Map([[badAbs, { ok: false as const }]]) };
+	guard.recordCheckResult(cwd, [], failure);
+	assert.equal(guard.unresolvedCount, 1, "failed edit check must not erase the known error");
+	assert.equal(await guard.buildSettleNudge(cwd, async () => failure), undefined);
+	assert.equal(guard.unresolvedCount, 1, "failed recheck must not erase the known error");
 	const resolved = await guard.buildSettleNudge(cwd, async () => ({
-		errorsByFile: new Map(),
+		byFile: new Map([[badAbs, { ok: true, items: [] }]]),
 	}));
 	assert.equal(resolved, undefined);
 	assert.equal(guard.unresolvedCount, 0);
 
 	// Opt-out env disables settle guard.
-	guard.recordCheckResult(cwd, ["src/a.ts"], [], new Map([[badAbs, ["src/a.ts:1:1 error bad"]]]));
+	guard.recordCheckResult(cwd, [], errors);
 	process.env[LSP_SETTLE_GUARD_DISABLE_ENV] = "0";
 	try {
 		assert.equal(
@@ -492,4 +499,437 @@ test("hasConfiguredLspWorkspace gates lsp tool to workspaces with matching confi
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+test("manager falls back past a broken LSP shim to a later working candidate and caches it", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pi-lsp-fallback-"));
+	try {
+		const brokenBinDir = join(dir, "broken-bin");
+		const workingBinDir = join(dir, "working-bin");
+		await mkdir(brokenBinDir, { recursive: true });
+		await mkdir(workingBinDir, { recursive: true });
+
+		const shimCallsFile = join(dir, "shim-calls.log");
+		const brokenShim = join(brokenBinDir, "fallback-lsp");
+		await writeFile(
+			brokenShim,
+			`#!/bin/sh
+echo called >> ${JSON.stringify(shimCallsFile)}
+echo "error: Unknown binary 'fallback-lsp'" >&2
+exit 1
+`,
+			"utf-8",
+		);
+		await chmod(brokenShim, 0o755);
+
+		const workingBin = join(workingBinDir, "fallback-lsp");
+		await writeFile(
+			workingBin,
+			`#!/usr/bin/env node
+let buf = Buffer.alloc(0);
+function send(msg) {
+  const body = Buffer.from(JSON.stringify(msg), "utf8");
+  process.stdout.write("Content-Length: " + body.length + "\\r\\n\\r\\n");
+  process.stdout.write(body);
+}
+process.stdin.on("data", (chunk) => {
+  buf = Buffer.concat([buf, chunk]);
+  while (true) {
+    const idx = buf.indexOf("\\r\\n\\r\\n");
+    if (idx === -1) break;
+    const header = buf.subarray(0, idx).toString("ascii");
+    const m = /Content-Length:\\s*(\\d+)/i.exec(header);
+    if (!m) break;
+    const len = Number(m[1]);
+    if (buf.length < idx + 4 + len) break;
+    const msg = JSON.parse(buf.subarray(idx + 4, idx + 4 + len).toString("utf8"));
+    buf = buf.subarray(idx + 4 + len);
+    if (msg.method === "initialize") send({ jsonrpc: "2.0", id: msg.id, result: { capabilities: {} } });
+    else if (msg.method === "textDocument/didOpen" || msg.method === "textDocument/didChange") {
+      const text = msg.params.textDocument?.text ?? msg.params.contentChanges?.[0]?.text ?? "";
+      const diags = text.includes("BROKEN")
+        ? [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 6 } }, severity: 1, code: "E1", source: "mock", message: "fallback caught error" }]
+        : [];
+      send({ jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: { uri: msg.params.textDocument.uri, version: msg.params.textDocument.version, diagnostics: diags } });
+    } else if (msg.method === "shutdown") send({ jsonrpc: "2.0", id: msg.id, result: null });
+    else if (msg.method === "exit") process.exit(0);
+  }
+});
+`,
+			"utf-8",
+		);
+		await chmod(workingBin, 0o755);
+
+		const candidates = await resolveServerBinaryCandidates("fallback-lsp", dir, dir, [brokenBinDir, workingBinDir]);
+		assert.deepEqual(candidates, [brokenShim, workingBin]);
+
+		await writeFile(join(dir, "fake.config"), "{}\n", "utf-8");
+		await writeFile(join(dir, "a.fake"), "BROKEN\n", "utf-8");
+
+		const manager = createLspDiagnosticsManager({
+			servers: [
+				{
+					id: "fake",
+					extensions: new Set([".fake"]),
+					rootMarkers: ["fake.config"],
+					binary: "fallback-lsp",
+					args: [],
+					languageIdForExtension: () => "fake",
+				},
+			],
+			extraBinDirs: [brokenBinDir, workingBinDir],
+		});
+		try {
+			const first = await manager.checkFiles(dir, ["a.fake"]);
+			assert.match(first ?? "", /a\.fake:1:1 error \[mock E1\] fallback caught error/);
+
+			await writeFile(join(dir, "a.fake"), "OK\n", "utf-8");
+			const second = await manager.checkFiles(dir, ["a.fake"]);
+			assert.equal(second, undefined);
+
+			const shimCalls = (await readFile(shimCallsFile, "utf-8")).trim().split("\n").filter(Boolean);
+			assert.equal(shimCalls.length, 1, "broken shim should only be tried once before caching working binary");
+		} finally {
+			await manager.shutdownAll();
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("LSP client waits through multi-phase $/progress before accepting empty exact-version diagnostics", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pi-lsp-progress-"));
+	try {
+		const binDir = join(dir, "bin");
+		await mkdir(binDir, { recursive: true });
+		const serverPath = join(binDir, "progress-lsp");
+		await writeFile(
+			serverPath,
+			`#!/usr/bin/env node
+let buf = Buffer.alloc(0);
+function send(msg) {
+  const body = Buffer.from(JSON.stringify(msg), "utf8");
+  process.stdout.write("Content-Length: " + body.length + "\\r\\n\\r\\n");
+  process.stdout.write(body);
+}
+process.stdin.on("data", (chunk) => {
+  buf = Buffer.concat([buf, chunk]);
+  while (true) {
+    const idx = buf.indexOf("\\r\\n\\r\\n");
+    if (idx === -1) break;
+    const header = buf.subarray(0, idx).toString("ascii");
+    const m = /Content-Length:\\s*(\\d+)/i.exec(header);
+    if (!m) break;
+    const len = Number(m[1]);
+    if (buf.length < idx + 4 + len) break;
+    const msg = JSON.parse(buf.subarray(idx + 4, idx + 4 + len).toString("utf8"));
+    buf = buf.subarray(idx + 4 + len);
+    if (msg.method === "initialize") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { capabilities: {} } });
+    } else if (msg.method === "textDocument/didOpen") {
+      const uri = msg.params.textDocument.uri;
+      const version = msg.params.textDocument.version;
+      if (uri.endsWith("/silent.fake")) continue;
+      if (uri.endsWith("/stuck.fake")) {
+        send({ jsonrpc: "2.0", method: "$/progress", params: { token: "stuck", value: { kind: "begin" } } });
+        send({ jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: { uri, version, diagnostics: [] } });
+        continue;
+      }
+      if (uri.endsWith("/crashed.fake")) process.exit(1);
+      // Mimic rust-analyzer: indexing -> premature empty publish -> gap -> flycheck -> real error
+      send({ jsonrpc: "2.0", method: "$/progress", params: { token: "indexing", value: { kind: "begin", title: "Indexing" } } });
+      setTimeout(() => {
+        send({ jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: { uri, version, diagnostics: [] } });
+      }, 20);
+      setTimeout(() => {
+        send({ jsonrpc: "2.0", method: "$/progress", params: { token: "indexing", value: { kind: "end" } } });
+      }, 40);
+      setTimeout(() => {
+        send({ jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: { uri, version, diagnostics: [] } });
+      }, 45);
+      setTimeout(() => {
+        send({ jsonrpc: "2.0", method: "$/progress", params: { token: "flycheck", value: { kind: "begin", title: "cargo check" } } });
+      }, 100);
+      setTimeout(() => {
+        send({
+          jsonrpc: "2.0",
+          method: "textDocument/publishDiagnostics",
+          params: {
+            uri,
+            version,
+            diagnostics: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } }, severity: 1, code: "E0308", source: "rustc", message: "mismatched types" }],
+          },
+        });
+        send({ jsonrpc: "2.0", method: "$/progress", params: { token: "flycheck", value: { kind: "end" } } });
+      }, 150);
+    } else if (msg.method === "textDocument/didChange") {
+      const uri = msg.params.textDocument.uri;
+      const version = msg.params.textDocument.version;
+      send({ jsonrpc: "2.0", method: "$/progress", params: { token: "flycheck", value: { kind: "begin", title: "cargo check" } } });
+      setTimeout(() => {
+        send({ jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: { uri, version, diagnostics: [] } });
+        send({ jsonrpc: "2.0", method: "$/progress", params: { token: "flycheck", value: { kind: "end" } } });
+      }, 40);
+    } else if (msg.method === "shutdown") {
+      send({ jsonrpc: "2.0", id: msg.id, result: null });
+    } else if (msg.method === "exit") {
+      process.exit(0);
+    }
+  }
+});
+`,
+			"utf-8",
+		);
+		await chmod(serverPath, 0o755);
+
+		await writeFile(join(dir, "fake.config"), "{}\n", "utf-8");
+		for (const file of ["a.fake", "silent.fake", "stuck.fake", "crashed.fake", "unavailable.txt"]) {
+			await writeFile(join(dir, file), "bad\n", "utf-8");
+		}
+
+		const manager = createLspDiagnosticsManager({
+			servers: [
+				{
+					id: "fake",
+					extensions: new Set([".fake"]),
+					rootMarkers: ["fake.config"],
+					binary: "progress-lsp",
+					args: [],
+					languageIdForExtension: () => "fake",
+				},
+			],
+			extraBinDirs: [binDir],
+			coldWaitMs: 3_000,
+			warmWaitMs: 650,
+		});
+		try {
+			const first = await manager.checkFiles(dir, ["a.fake"]);
+			assert.match(first ?? "", /a\.fake:1:1 error \[rustc E0308\] mismatched types/);
+
+			await writeFile(join(dir, "a.fake"), "good\n", "utf-8");
+			const second = await manager.checkFilesDetailed(dir, ["a.fake", "unavailable.txt"]);
+			assert.equal(second.block, undefined);
+			assert.deepEqual(second.byFile.get(join(dir, "a.fake")), { ok: true, items: [] });
+			assert.deepEqual(second.byFile.get(join(dir, "unavailable.txt")), { ok: false });
+			for (const file of ["silent.fake", "stuck.fake", "crashed.fake"]) {
+				const result = await manager.checkFilesDetailed(dir, [file]);
+				assert.deepEqual(result.byFile.get(join(dir, file)), { ok: false }, file);
+				assert.equal(result.block, undefined);
+			}
+		} finally {
+			await manager.shutdownAll();
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("real rust-analyzer catches type and borrow-checker errors, clears on fix, and supports navigation (when installed)", async (t) => {
+	const rustSpec = DEFAULT_LSP_SERVERS.find((s) => s.id === "rust")!;
+	const dir = await mkdtemp(join(tmpdir(), "pi-lsp-real-rust-"));
+	try {
+		const candidates = await resolveServerBinaryCandidates(rustSpec.binary, dir, dir);
+		if (candidates.length === 0) {
+			t.skip("rust-analyzer not installed");
+			return;
+		}
+
+		await mkdir(join(dir, "src"), { recursive: true });
+		await writeFile(
+			join(dir, "Cargo.toml"),
+			'[package]\nname = "lsp_probe"\nversion = "0.1.0"\nedition = "2021"\n',
+			"utf-8",
+		);
+		const mainRs = join(dir, "src", "main.rs");
+		await writeFile(
+			mainRs,
+			'fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\nfn main() {\n    let x: i32 = "bad";\n    println!("{}", add(x, 1));\n}\n',
+			"utf-8",
+		);
+
+		const manager = createLspDiagnosticsManager({ servers: [rustSpec] });
+		try {
+			// Cold start catches type error (E0308).
+			const first = await manager.checkFiles(dir, ["src/main.rs"]);
+			assert.match(first ?? "", /^\[LSP Diagnostics\]\n/);
+			assert.match(first ?? "", /src\/main\.rs:6:\d+ error.*E0308/);
+
+			// Fix clears diagnostics.
+			await writeFile(
+				mainRs,
+				'fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\nfn main() {\n    let x: i32 = 42;\n    println!("{}", add(x, 1));\n}\n',
+				"utf-8",
+			);
+			assert.equal(await manager.checkFiles(dir, ["src/main.rs"]), undefined);
+
+			// Warm borrow-checker error (E0382, caught via cargo check / flycheck).
+			await writeFile(
+				mainRs,
+				'fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\nfn main() {\n    let s = String::from("hi");\n    let _moved = s;\n    println!("{} {}", s, add(1, 2));\n}\n',
+				"utf-8",
+			);
+			const borrowErr = await manager.checkFiles(dir, ["src/main.rs"]);
+			assert.match(borrowErr ?? "", /src\/main\.rs:8:\d+ error.*E0382/);
+
+			// Fix clears diagnostics again.
+			await writeFile(
+				mainRs,
+				'fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\nfn main() {\n    let s = String::from("hi");\n    println!("{} {}", s, add(1, 2));\n}\n',
+				"utf-8",
+			);
+			assert.equal(await manager.checkFiles(dir, ["src/main.rs"]), undefined);
+
+			// Navigation: definition, hover, references, symbols.
+			const defOut = await manager.queryNavigation(dir, {
+				action: "definition",
+				path: "src/main.rs",
+				line: 7,
+				symbol: "add",
+			});
+			assert.match(defOut, /src\/main\.rs:1:\d+: fn add\(a: i32, b: i32\) -> i32/);
+
+			const hoverOut = await manager.queryNavigation(dir, {
+				action: "hover",
+				path: "src/main.rs",
+				line: 1,
+				symbol: "add",
+			});
+			assert.match(hoverOut, /fn add\(a: i32, b: i32\) -> i32/);
+
+			const refsOut = await manager.queryNavigation(dir, {
+				action: "references",
+				path: "src/main.rs",
+				line: 1,
+				symbol: "add",
+			});
+			assert.match(refsOut, /src\/main\.rs:1:/);
+			assert.match(refsOut, /src\/main\.rs:7:/);
+
+			const symOut = await manager.queryNavigation(dir, {
+				action: "symbols",
+				path: "src/main.rs",
+			});
+			assert.match(symOut, /function add/);
+			assert.match(symOut, /function main/);
+		} finally {
+			await manager.shutdownAll();
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("real clangd catches C errors, clears after fix, and supports navigation (when installed)", async (t) => {
+	const cSpec = DEFAULT_LSP_SERVERS.find((s) => s.id === "clangd")!;
+	const dir = await mkdtemp(join(tmpdir(), "pi-lsp-real-c-"));
+	try {
+		const candidates = await resolveServerBinaryCandidates(cSpec.binary, dir, dir);
+		if (candidates.length === 0) {
+			t.skip("clangd not installed");
+			return;
+		}
+
+		await writeFile(join(dir, ".clangd"), "", "utf-8");
+		await writeFile(
+			join(dir, "main.c"),
+			"int add(int a, int b) { return a + b; }\nint main(void) { return add(missing_var, 1); }\n",
+			"utf-8",
+		);
+
+		const manager = createLspDiagnosticsManager({ servers: [cSpec] });
+		try {
+			const diag = await manager.checkFiles(dir, ["main.c"]);
+			assert.match(diag ?? "", /^\[LSP Diagnostics\]\n/);
+			assert.match(diag ?? "", /main\.c:2:\d+ error.*missing_var/);
+
+			await writeFile(
+				join(dir, "main.c"),
+				"int add(int a, int b) { return a + b; }\nint main(void) { return add(2, 1); }\n",
+				"utf-8",
+			);
+			assert.equal(await manager.checkFiles(dir, ["main.c"]), undefined);
+
+			const defOut = await manager.queryNavigation(dir, {
+				action: "definition",
+				path: "main.c",
+				line: 2,
+				symbol: "add",
+			});
+			assert.match(defOut, /main\.c:1:\d+: int add/);
+
+			const symOut = await manager.queryNavigation(dir, {
+				action: "symbols",
+				path: "main.c",
+			});
+			assert.match(symOut, /function add/);
+			assert.match(symOut, /function main/);
+		} finally {
+			await manager.shutdownAll();
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("real lua-language-server catches Lua syntax errors and clears after fix (when installed)", async (t) => {
+	const luaSpec = DEFAULT_LSP_SERVERS.find((s) => s.id === "lua")!;
+	const dir = await mkdtemp(join(tmpdir(), "pi-lsp-real-lua-"));
+	try {
+		const candidates = await resolveServerBinaryCandidates(luaSpec.binary, dir, dir);
+		if (candidates.length === 0) {
+			t.skip("lua-language-server not installed");
+			return;
+		}
+
+		await writeFile(join(dir, ".luarc.json"), "{}\n", "utf-8");
+		await writeFile(join(dir, "main.lua"), "local function add(a, b)\n  return a + b\nend\nlocal x = add(1, )\n", "utf-8");
+
+		const manager = createLspDiagnosticsManager({ servers: [luaSpec], coldWaitMs: 6_000, warmWaitMs: 3_000 });
+		try {
+			const diag = await manager.checkFiles(dir, ["main.lua"]);
+			assert.match(diag ?? "", /^\[LSP Diagnostics\]\n/);
+			assert.match(diag ?? "", /main\.lua:4:\d+ error/);
+
+			await writeFile(join(dir, "main.lua"), "local function add(a, b)\n  return a + b\nend\nlocal x = add(1, 2)\n", "utf-8");
+			assert.equal(await manager.checkFiles(dir, ["main.lua"]), undefined);
+		} finally {
+			await manager.shutdownAll();
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("settle guard handles recheck exceptions cleanly and jsonrpc disposes on writable error or oversized frame", async () => {
+	const guard = createLspSettleGuard();
+	guard.recordCheckResult(
+		"/repo",
+		[],
+		{ byFile: new Map([["/repo/src/a.ts", { ok: true, items: ["src/a.ts:1:1 error TS2322"] }]]) },
+	);
+	const nudge = await guard.buildSettleNudge("/repo", async () => {
+		throw new Error("server crashed");
+	});
+	assert.equal(nudge, undefined);
+	assert.equal(guard.unresolvedCount, 1);
+
+	const readable = new PassThrough();
+	const writable = new PassThrough();
+	const conn = createJsonRpcConnection({ readable, writable });
+	const pendingReq = conn.request("textDocument/hover", {}, 5_000);
+	writable.emit("error", new Error("EPIPE"));
+	await assert.rejects(() => pendingReq, /EPIPE/);
+
+	const readable2 = new PassThrough();
+	const writable2 = new PassThrough();
+	let closeErr: Error | undefined;
+	createJsonRpcConnection({
+		readable: readable2,
+		writable: writable2,
+		onClose: (err) => {
+			closeErr = err;
+		},
+	});
+	readable2.write("Content-Length: 999999999\r\n\r\n");
+	assert.match(closeErr?.message ?? "", /Invalid LSP Content-Length/);
 });

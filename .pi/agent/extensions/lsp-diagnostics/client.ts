@@ -67,12 +67,27 @@ interface PublishDiagnosticsParams {
 	readonly diagnostics?: readonly RawLspDiagnostic[];
 }
 
+interface ProgressNotificationParams {
+	readonly token?: string | number;
+	readonly value?: {
+		readonly kind?: "begin" | "report" | "end";
+	};
+}
+
+export type DiagnosticResult<T> = { readonly ok: true; readonly items: readonly T[] } | { readonly ok: false };
+
+interface DiagnosticCompletion {
+	readonly result: DiagnosticResult<LspDiagnosticItem>;
+	readonly timedOutDuringProgress: boolean;
+}
+
 interface DiagnosticWaiter {
 	readonly expectedVersion: number;
 	latest: LspDiagnosticItem[] | undefined;
+	sawProgress: boolean;
 	settleTimer: ReturnType<typeof setTimeout> | undefined;
 	readonly hardTimer: ReturnType<typeof setTimeout>;
-	readonly resolve: (items: LspDiagnosticItem[]) => void;
+	readonly resolve: (completion: DiagnosticCompletion) => void;
 }
 
 interface OpenDocumentState {
@@ -88,6 +103,9 @@ const DEFAULT_COLD_WAIT_MS = 4_000;
 const DEFAULT_NAV_TIMEOUT_MS = 5_000;
 const VERSIONLESS_NONEMPTY_SETTLE_MS = 120;
 const VERSIONLESS_EMPTY_SETTLE_MS = 300;
+const PROGRESS_NONEMPTY_SETTLE_MS = 100;
+const PROGRESS_IDLE_SETTLE_MS = 220;
+const PROGRESS_NO_DIAG_SETTLE_MS = 350;
 const SHUTDOWN_TIMEOUT_MS = 500;
 
 const SYMBOL_KIND_NAMES: Record<number, string> = {
@@ -259,6 +277,8 @@ export class LspClient {
 	private startupPromise: Promise<boolean> | undefined;
 	private readonly openDocs = new Map<string, OpenDocumentState>();
 	private readonly waiters = new Map<string, DiagnosticWaiter>();
+	private readonly activeProgressTokens = new Set<string | number>();
+	private hasObservedProgress = false;
 	private lastUsedAtMs = Date.now();
 	private hasCompletedFirstDiagnose = false;
 
@@ -280,8 +300,8 @@ export class LspClient {
 		this.rootDir = resolve(options.rootDir);
 		this.binaryPath = options.binaryPath;
 		this.initTimeoutMs = options.initTimeoutMs ?? DEFAULT_INIT_TIMEOUT_MS;
-		this.warmWaitMs = options.warmWaitMs ?? DEFAULT_WARM_WAIT_MS;
-		this.coldWaitMs = options.coldWaitMs ?? DEFAULT_COLD_WAIT_MS;
+		this.warmWaitMs = options.warmWaitMs ?? options.spec.warmWaitMs ?? DEFAULT_WARM_WAIT_MS;
+		this.coldWaitMs = options.coldWaitMs ?? options.spec.coldWaitMs ?? DEFAULT_COLD_WAIT_MS;
 		this.navTimeoutMs = options.navTimeoutMs ?? DEFAULT_NAV_TIMEOUT_MS;
 	}
 
@@ -293,17 +313,59 @@ export class LspClient {
 		return this.lastUsedAtMs;
 	}
 
-	private finishWaiter(absPath: string, items: LspDiagnosticItem[]): void {
+	private finishWaiter(absPath: string, result: DiagnosticResult<LspDiagnosticItem>, timedOutDuringProgress = false): void {
 		const waiter = this.waiters.get(absPath);
 		if (!waiter) return;
 		this.waiters.delete(absPath);
 		if (waiter.settleTimer) clearTimeout(waiter.settleTimer);
 		clearTimeout(waiter.hardTimer);
-		waiter.resolve(items);
+		waiter.resolve({ result, timedOutDuringProgress });
+	}
+
+	private scheduleSettle(absPath: string, waiter: DiagnosticWaiter, delayMs: number): void {
+		if (waiter.settleTimer) clearTimeout(waiter.settleTimer);
+		waiter.settleTimer = setTimeout(() => {
+			this.finishWaiter(absPath, waiter.latest === undefined ? { ok: false } : { ok: true, items: waiter.latest });
+		}, delayMs);
+		waiter.settleTimer.unref?.();
+	}
+
+	private handleProgress(params: ProgressNotificationParams | undefined): void {
+		const token = params?.token;
+		const kind = params?.value?.kind;
+		if ((typeof token !== "string" && typeof token !== "number") || !kind) return;
+
+		if (kind === "begin") {
+			this.hasObservedProgress = true;
+			this.activeProgressTokens.add(token);
+			for (const waiter of this.waiters.values()) {
+				waiter.sawProgress = true;
+				if (waiter.settleTimer) {
+					clearTimeout(waiter.settleTimer);
+					waiter.settleTimer = undefined;
+				}
+			}
+			return;
+		}
+
+		if (kind === "end") {
+			this.activeProgressTokens.delete(token);
+			if (this.activeProgressTokens.size > 0) return;
+
+			for (const [absPath, waiter] of this.waiters) {
+				if (waiter.latest !== undefined) {
+					const delay =
+						waiter.latest.length > 0 ? PROGRESS_NONEMPTY_SETTLE_MS : PROGRESS_IDLE_SETTLE_MS;
+					this.scheduleSettle(absPath, waiter, delay);
+				} else if (waiter.sawProgress) {
+					this.scheduleSettle(absPath, waiter, PROGRESS_NO_DIAG_SETTLE_MS);
+				}
+			}
+		}
 	}
 
 	private handlePublishDiagnostics(params: PublishDiagnosticsParams | undefined): void {
-		if (!params?.uri) return;
+		if (!params?.uri || !Array.isArray(params.diagnostics)) return;
 		const absPath = normalizeUriToPath(params.uri);
 		if (!absPath) return;
 
@@ -318,17 +380,26 @@ export class LspClient {
 		const errors = parseErrorDiagnostics(params.diagnostics);
 		waiter.latest = errors;
 
-		if (typeof params.version === "number" && params.version === waiter.expectedVersion) {
-			this.finishWaiter(absPath, errors);
+		// Defer settling while server workDoneProgress (e.g. rust-analyzer indexing/flycheck) is active.
+		if (this.activeProgressTokens.size > 0) {
+			if (waiter.settleTimer) {
+				clearTimeout(waiter.settleTimer);
+				waiter.settleTimer = undefined;
+			}
 			return;
 		}
 
-		if (waiter.settleTimer) clearTimeout(waiter.settleTimer);
+		if (typeof params.version === "number" && params.version === waiter.expectedVersion) {
+			if (errors.length > 0 || !this.hasObservedProgress) {
+				this.finishWaiter(absPath, { ok: true, items: errors });
+				return;
+			}
+			this.scheduleSettle(absPath, waiter, PROGRESS_IDLE_SETTLE_MS);
+			return;
+		}
+
 		const delay = errors.length > 0 ? VERSIONLESS_NONEMPTY_SETTLE_MS : VERSIONLESS_EMPTY_SETTLE_MS;
-		waiter.settleTimer = setTimeout(() => {
-			this.finishWaiter(absPath, waiter.latest ?? []);
-		}, delay);
-		waiter.settleTimer.unref?.();
+		this.scheduleSettle(absPath, waiter, delay);
 	}
 
 	private handleServerRequest(method: string, params: unknown): unknown {
@@ -346,11 +417,12 @@ export class LspClient {
 	private markClosed(): void {
 		if (this.state === "closed") return;
 		this.state = "closed";
-		for (const [absPath, waiter] of this.waiters) {
-			this.finishWaiter(absPath, waiter.latest ?? []);
+		for (const absPath of this.waiters.keys()) {
+			this.finishWaiter(absPath, { ok: false });
 		}
 		this.waiters.clear();
 		this.openDocs.clear();
+		this.activeProgressTokens.clear();
 		this.rpc?.dispose();
 		this.rpc = undefined;
 	}
@@ -382,6 +454,8 @@ export class LspClient {
 					onNotification: (method, params) => {
 						if (method === "textDocument/publishDiagnostics") {
 							this.handlePublishDiagnostics(params as PublishDiagnosticsParams | undefined);
+						} else if (method === "$/progress") {
+							this.handleProgress(params as ProgressNotificationParams | undefined);
 						}
 					},
 					onRequest: (method, params) => this.handleServerRequest(method, params),
@@ -403,6 +477,9 @@ export class LspClient {
 						workspaceFolders: [{ uri: rootUri, name: basename(this.rootDir) }],
 						capabilities: {
 							general: { positionEncodings: ["utf-16"] },
+							window: {
+								workDoneProgress: true,
+							},
 							workspace: {
 								workspaceFolders: true,
 								configuration: true,
@@ -492,50 +569,52 @@ export class LspClient {
 		return { uri, text, version: nextVersion };
 	}
 
-	async diagnoseFile(absPath: string): Promise<LspDiagnosticItem[]> {
+	async diagnoseFile(absPath: string): Promise<DiagnosticResult<LspDiagnosticItem>> {
 		const normalized = resolve(absPath);
 		this.lastUsedAtMs = Date.now();
 
 		const ready = await this.ensureReady();
-		if (!ready || !this.rpc || this.state !== "ready") return [];
+		if (!ready) return { ok: false };
 
 		let text: string;
 		try {
 			text = await readFile(normalized, "utf-8");
 		} catch {
-			return [];
+			return { ok: false };
 		}
+		const rpc = this.rpc;
+		if (!rpc || this.state !== "ready") return { ok: false };
 
 		const uri = pathToFileURL(normalized).href;
 		const existing = this.openDocs.get(normalized);
 		const nextVersion = (existing?.version ?? 0) + 1;
 
 		// Cancel any superseded waiter for the same file before registering a new one.
-		if (this.waiters.has(normalized)) {
-			this.finishWaiter(normalized, []);
-		}
+		this.finishWaiter(normalized, { ok: false });
 
 		const waitMs = this.hasCompletedFirstDiagnose ? this.warmWaitMs : this.coldWaitMs;
-		const resultPromise = new Promise<LspDiagnosticItem[]>((resolvePromise) => {
-			const hardTimer = setTimeout(() => {
-				const active = this.waiters.get(normalized);
-				this.finishWaiter(normalized, active?.latest ?? []);
-			}, waitMs);
-			hardTimer.unref?.();
+		const resultPromise = new Promise<DiagnosticCompletion>(
+			(resolvePromise) => {
+				const hardTimer = setTimeout(() => {
+					this.finishWaiter(normalized, { ok: false }, this.activeProgressTokens.size > 0);
+				}, waitMs);
+				hardTimer.unref?.();
 
-			this.waiters.set(normalized, {
-				expectedVersion: nextVersion,
-				latest: undefined,
-				settleTimer: undefined,
-				hardTimer,
-				resolve: resolvePromise,
-			});
-		});
+				this.waiters.set(normalized, {
+					expectedVersion: nextVersion,
+					latest: undefined,
+					sawProgress: this.activeProgressTokens.size > 0,
+					settleTimer: undefined,
+					hardTimer,
+					resolve: resolvePromise,
+				});
+			},
+		);
 
 		this.openDocs.set(normalized, { version: nextVersion, text });
 		if (!existing) {
 			const ext = extname(normalized).toLowerCase();
-			this.rpc.notify("textDocument/didOpen", {
+			rpc.notify("textDocument/didOpen", {
 				textDocument: {
 					uri,
 					languageId: this.spec.languageIdForExtension(ext),
@@ -544,20 +623,22 @@ export class LspClient {
 				},
 			});
 		} else {
-			this.rpc.notify("textDocument/didChange", {
+			rpc.notify("textDocument/didChange", {
 				textDocument: { uri, version: nextVersion },
 				contentChanges: [{ text }],
 			});
 		}
-		this.rpc.notify("textDocument/didSave", {
+		rpc.notify("textDocument/didSave", {
 			textDocument: { uri },
 			text,
 		});
 
-		const items = await resultPromise;
-		this.hasCompletedFirstDiagnose = true;
+		const { result, timedOutDuringProgress } = await resultPromise;
+		if (!timedOutDuringProgress) {
+			this.hasCompletedFirstDiagnose = true;
+		}
 		this.lastUsedAtMs = Date.now();
-		return items;
+		return result;
 	}
 
 	async definition(absPath: string, line0: number, char0: number): Promise<LspLocation[]> {
@@ -648,7 +729,7 @@ export class LspClient {
 		const normalized = resolve(absPath);
 		if (!this.openDocs.has(normalized)) return;
 		this.openDocs.delete(normalized);
-		this.finishWaiter(normalized, []);
+		this.finishWaiter(normalized, { ok: false });
 		if (this.rpc && this.state === "ready") {
 			this.rpc.notify("textDocument/didClose", {
 				textDocument: { uri: pathToFileURL(normalized).href },

@@ -41,7 +41,11 @@ export function applyProviderHeaders(
 	model: ProviderModelLike | undefined,
 	sessionId: string | undefined,
 ): void {
-	if (model?.provider === "xai" && sessionId && !headers["x-grok-conv-id"]) {
+	if (
+		model?.provider === "xai" &&
+		sessionId &&
+		!Object.keys(headers).some((key) => key.toLowerCase() === "x-grok-conv-id")
+	) {
 		headers["x-grok-conv-id"] = sessionId;
 	}
 }

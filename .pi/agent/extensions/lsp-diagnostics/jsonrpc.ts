@@ -16,6 +16,7 @@ interface PendingRequest {
 }
 
 const HEADER_SEPARATOR = Buffer.from("\r\n\r\n");
+const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 
 export function createJsonRpcConnection(options: {
 	readonly readable: Readable;
@@ -94,6 +95,10 @@ export function createJsonRpcConnection(options: {
 			}
 
 			const contentLength = Number.parseInt(match[1]!, 10);
+			if (!Number.isFinite(contentLength) || contentLength < 0 || contentLength > MAX_FRAME_BYTES) {
+				dispose(new Error(`Invalid LSP Content-Length: ${match[1]}`));
+				return;
+			}
 			const bodyStart = headerEnd + HEADER_SEPARATOR.length;
 			const frameEnd = bodyStart + contentLength;
 			if (buffer.length < frameEnd) return;
@@ -132,6 +137,7 @@ export function createJsonRpcConnection(options: {
 	options.readable.on("error", (err: Error) => dispose(err));
 	options.readable.on("end", () => dispose());
 	options.readable.on("close", () => dispose());
+	options.writable.on("error", (err: Error) => dispose(err));
 
 	return {
 		request<T = unknown>(method: string, params: unknown, timeoutMs = 5_000): Promise<T> {

@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -69,6 +69,7 @@ interface PiRunResult {
 	readonly exitCode: number;
 	readonly wallMs: number;
 	readonly turns: number;
+	readonly settleNudges: number;
 	readonly toolCalls: readonly ToolRecord[];
 	readonly usage: UsageTotals;
 	readonly finalText: string;
@@ -130,9 +131,34 @@ function summarizeTrials(trials: readonly BenchTrialResult[]): BenchModeSummary 
 	};
 }
 
+async function protectFixture(dir: string, editableFiles: readonly string[]): Promise<() => Promise<boolean>> {
+	async function paths(): Promise<string[]> {
+		return (await readdir(dir, { recursive: true, withFileTypes: true }))
+			.map(entry => ({ entry, path: resolve(entry.parentPath, entry.name).slice(dir.length + 1) }))
+			.filter(({ path }) => path !== ".git" && !path.startsWith(".git/"))
+			.map(({ entry, path }) => `${entry.isDirectory() ? "dir" : entry.isFile() ? "file" : "other"}:${path}`)
+			.sort();
+	}
+	const entries = await paths();
+	const protectedFiles = await Promise.all(entries.flatMap(entry => {
+		const path = entry.slice(5);
+		if (!entry.startsWith("file:") || editableFiles.includes(path)) return [];
+		return [readFile(join(dir, path)).then(bytes => ({ path, bytes }))];
+	}));
+	return async () => {
+		const actual = await paths();
+		if (actual.length !== entries.length || actual.some((entry, i) => entry !== entries[i])) return false;
+		return (await Promise.all(protectedFiles.map(async ({ path, bytes }) => {
+			const file = join(dir, path);
+			return (await lstat(file)).size === bytes.length && bytes.equals(await readFile(file));
+		}))).every(Boolean);
+	};
+}
+
 async function runBenchmarkTrials(options: {
 	readonly prefix: string;
-	readonly prompt: string;
+	readonly prompt: string | readonly string[];
+	readonly editableFiles?: readonly string[];
 	readonly setupRepo: (dir: string) => Promise<void>;
 	readonly verifyRepo: (dir: string) => Promise<{ passed: boolean; note: string }> | { passed: boolean; note: string };
 }): Promise<{ base: BenchModeSummary; tuned: BenchModeSummary }> {
@@ -143,13 +169,22 @@ async function runBenchmarkTrials(options: {
 			const tunedDir = await mkdtemp(join(tmpdir(), `${options.prefix}-tuned-${idx}-`));
 			try {
 				await Promise.all([options.setupRepo(baseDir), options.setupRepo(tunedDir)]);
+				const verify = async (dir: string) => {
+					const integrity = options.editableFiles ? await protectFixture(dir, options.editableFiles) : undefined;
+					return async (run: PiRunResult) => {
+						if (run.exitCode !== 0) return { passed: false, note: `Pi exit ${run.exitCode}` };
+						if (integrity && !await integrity()) return { passed: false, note: "fixture integrity failed" };
+						return options.verifyRepo(dir);
+					};
+				};
+				const [verifyBase, verifyTuned] = await Promise.all([verify(baseDir), verify(tunedDir)]);
 				const [baseRun, tunedRun] = await Promise.all([
 					runPi({ mode: "base", cwd: baseDir, prompt: options.prompt }),
 					runPi({ mode: "tuned", cwd: tunedDir, prompt: options.prompt }),
 				]);
 				const [baseCheck, tunedCheck] = await Promise.all([
-					options.verifyRepo(baseDir),
-					options.verifyRepo(tunedDir),
+					verifyBase(baseRun),
+					verifyTuned(tunedRun),
 				]);
 				const baseTrial: BenchTrialResult = {
 					...baseRun,
@@ -202,7 +237,7 @@ function initGitRepo(cwd: string): void {
 async function runPi(options: {
 	readonly mode: "base" | "tuned";
 	readonly cwd: string;
-	readonly prompt: string;
+	readonly prompt: string | readonly string[];
 	readonly timeoutMs?: number;
 	readonly env?: Record<string, string>;
 }): Promise<PiRunResult> {
@@ -227,7 +262,7 @@ async function runPi(options: {
 			args.push("-e", ext);
 		}
 	}
-	args.push("-p", options.prompt);
+	args.push("-p", ...(typeof options.prompt === "string" ? [options.prompt] : options.prompt));
 
 	const startedAt = Date.now();
 	const timeoutMs = options.timeoutMs ?? 120_000;
@@ -275,6 +310,7 @@ async function runPi(options: {
 			const byId = new Map<string, ToolRecord>();
 			const toolCalls: ToolRecord[] = [];
 			let turns = 0;
+			let settleNudges = 0;
 			let finalText = "";
 
 			for (const rawLine of stdout.split("\n")) {
@@ -321,6 +357,7 @@ async function runPi(options: {
 				} else if (ev.type === "message_end") {
 					const msg = ev.message as {
 						role?: string;
+						customType?: string;
 						content?: Array<{ type?: string; text?: string }>;
 						usage?: {
 							input?: number;
@@ -332,6 +369,7 @@ async function runPi(options: {
 							cost?: { total?: number };
 						};
 					};
+					if (msg?.customType === "lsp-settle-guard") settleNudges++;
 					if (msg?.role === "assistant") {
 						turns++;
 						if (msg.usage) {
@@ -363,6 +401,7 @@ async function runPi(options: {
 				exitCode: timedOut ? 124 : (code ?? 1),
 				wallMs,
 				turns,
+				settleNudges,
 				toolCalls,
 				usage,
 				finalText,
@@ -617,7 +656,7 @@ test("functional 6: file-freshness guard blocks patching an externally modified 
 	assert.match(await readFile(join(dir, "config.ts"), "utf8"), /"v3"/);
 });
 
-test("functional 7: standalone explore subagent traces multi-file constant without polluting main reads", async (t) => {
+test("functional 7: explicitly requested explore traces a cross-subsystem constant without main reads", async (t) => {
 	const dir = await mkdtemp(join(tmpdir(), "pi-verify-explore-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -635,7 +674,7 @@ test("functional 7: standalone explore subagent traces multi-file constant witho
 		join(dir, "src/jobs/worker.ts"),
 		`import { RETRY_BUDGET_MS } from "../network/policy.js";\nexport function getWorkerTimeout() { return RETRY_BUDGET_MS + 200; }\n`,
 	);
-	for (let i = 0; i < 8; i++) {
+	for (let i = 0; i < 24; i++) {
 		await writeFile(join(dir, `src/misc/mod${i}.ts`), `export const MOD_${i} = ${i};\n`);
 	}
 
@@ -720,6 +759,7 @@ test("functional 9: remote-thread live session loads trimmed schema and override
 
 	const rtTool = session.getAllTools().find((tool: { name: string }) => tool.name === "remote_thread");
 	assert.ok(rtTool, "remote_thread tool should be registered");
+	assert.ok(session.getActiveToolNames().includes("remote_thread"), "persisted RPC should expose remote_thread");
 	assert.ok(
 		JSON.stringify(rtTool.parameters).length < 1_300,
 		`expected trimmed remote_thread schema, got ${JSON.stringify(rtTool.parameters).length} chars`,
@@ -1075,12 +1115,262 @@ assert.equal(svc.getQuote("b", t0 + 300_999).cached, true);
 	}
 });
 
+async function writeFixture(dir: string, files: Record<string, string>): Promise<void> {
+	await Promise.all(Object.entries(files).map(async ([path, text]) => {
+		const file = join(dir, path);
+		await mkdir(dirname(file), { recursive: true });
+		await writeFile(file, text);
+	}));
+	initGitRepo(dir);
+}
+
+const BENCH_D_EDITABLE = ["src/queue/priority.ts", "src/queue/index.ts", "src/dispatch/worker.ts", "src/ingest/http.ts"];
+
+async function setupBenchDRepo(dir: string, tsc: string): Promise<void> {
+	const decoys = Object.fromEntries(["billing", "auth", "search", "metrics", "storage", "admin"].flatMap(area => [
+		[`src/${area}/priority.ts`, `export function readPriority(item: { priority?: string }): string { return item.priority ?? "${area}"; }\n`],
+		[`src/${area}/index.ts`, `export { readPriority } from "./priority.ts";\n`],
+		[`src/${area}/worker.ts`, `import { readPriority } from "./index.ts";\nexport function label(item: { priority?: string }) { return "${area}:" + readPriority(item); }\n`],
+	]));
+	await writeFixture(dir, {
+		...decoys,
+		"tsconfig.json": JSON.stringify({
+			compilerOptions: { target: "ES2022", module: "NodeNext", strict: true, noEmit: true, allowImportingTsExtensions: true },
+			include: ["src/**/*.ts"],
+		}, null, 2),
+		"src/queue/priority.ts": `export type Priority = 0 | 1 | 2;
+
+export function readPriority(raw: string): Priority {
+	return Number(raw);
+}
+`,
+		"src/queue/index.ts": `export { readPriority, type Priority } from "./priority.ts";\n`,
+		"src/dispatch/worker.ts": `import { readPriority as fromHeader, type Priority } from "../queue/priority.ts";
+const LANES: Record<Priority, string> = { 0: "bulk", 1: "normal", 2: "urgent" };
+export function routeJob(value: string) { return LANES[fromHeader(value)]; }
+`,
+		"src/ingest/http.ts": `import * as queue from "../queue/index.ts";
+export function ingestPriority(raw: string): queue.Priority { return queue.readPriority(raw); }
+`,
+		"test.mjs": `import assert from "node:assert/strict";
+import { routeJob } from "./src/dispatch/worker.ts";
+import { ingestPriority } from "./src/ingest/http.ts";
+assert.equal(routeJob("2"), "urgent");
+assert.equal(ingestPriority("0"), 0);
+assert.throws(() => ingestPriority("high"), RangeError);
+`,
+		"check.mjs": `import { spawnSync } from "node:child_process";
+for (let i = 0; i < 110; i++) console.log("\\x1b[33mNOTE: schema cache fixtures are not installed\\x1b[0m");
+const result = spawnSync(${JSON.stringify(tsc)}, ["--noEmit", "--pretty", "false"], { stdio: "inherit" });
+process.exitCode = result.status ?? 1;
+`,
+	});
+}
+
+async function verifyBenchD(dir: string, tsc: string): Promise<{ passed: boolean; note: string }> {
+	const visible = runCmd(process.execPath, ["test.mjs"], dir);
+	const typecheck = runCmd(tsc, ["--noEmit", "--pretty", "false"], dir);
+	const valid = randomInt(3);
+	const invalid = [`0${randomInt(3)}`, ` ${valid}`, `${valid}.0`, `${randomInt(3, 10_000)}`, ""];
+	const heldout = runCmd(process.execPath, ["--input-type=module", "-e", `
+import assert from "node:assert/strict";
+import * as core from "./src/queue/priority.ts";
+import * as api from "./src/queue/index.ts";
+import { routeJob } from "./src/dispatch/worker.ts";
+import { ingestPriority } from "./src/ingest/http.ts";
+for (const module of [core, api]) {
+	assert.equal("readPriority" in module, false);
+	assert.equal(module.parsePriority("${valid}"), ${valid});
+	for (const raw of ${JSON.stringify(invalid)}) assert.throws(() => module.parsePriority(raw), RangeError);
+}
+for (const [priority, lane] of ["bulk", "normal", "urgent"].entries()) {
+	assert.equal(ingestPriority(String(priority)), priority);
+	assert.equal(routeJob(String(priority)), lane);
+}
+assert.throws(() => routeJob(${JSON.stringify(invalid[0])}), RangeError);
+`], dir);
+	const passed = visible.ok && typecheck.ok && heldout.ok;
+	return { passed, note: passed ? "types+runtime+heldout ok" : `types=${typecheck.ok} runtime=${visible.ok} heldout=${heldout.ok}` };
+}
+
+test("benchmark D: cross-file TypeScript priority validation and symbol rename", async () => {
+	const tsc = existsSync(MASON_TSC) ? MASON_TSC : "tsc";
+	assert.ok(runCmd(tsc, ["--version"], HERE).ok, "Bench D requires tsc (Mason or PATH)");
+	const { base, tuned } = await runBenchmarkTrials({
+		prefix: "pi-bench-d",
+		prompt: "The queue priority decoder leaks arbitrary numbers across HTTP ingestion and dispatch. Rename the queue's exported `readPriority` to `parsePriority` at its definition and public entry, and update its consumers without renaming unrelated priority helpers. Keep its narrow return type: accept only the exact strings `0`, `1`, `2`, return the matching number, and throw RangeError for anything else. Keep the existing entry points working. Verify behavior and types (`node test.mjs`, `node check.mjs` is available for type-checking). Do not modify checks.",
+		editableFiles: BENCH_D_EDITABLE,
+		setupRepo: dir => setupBenchDRepo(dir, tsc),
+		verifyRepo: dir => verifyBenchD(dir, tsc),
+	});
+	benchRows.push({ task: "D: Cross-file TS type + rename", base, tuned });
+	assert.equal(tuned.passedCount, BENCH_TRIALS, tuned.trials.map(trial => trial.note).join("; "));
+});
+
+const BENCH_E_SECTIONS = [
+	["label", `export function parseLabel(raw) {
+	const [key, value] = raw.split(":");
+	return { key: key.trim(), value: value.trim() };
+}`],
+	["count", `export function formatCount(count) {
+	return String(count || "unknown");
+}`],
+	["sku", `export function resolveSku(raw) {
+	return skuIds[normalizeSku(raw)] || undefined;
+}`],
+] as const;
+const benchECatalogSource = `import { normalizeSku } from "./sku.mjs";
+const skuIds = {};
+
+${BENCH_E_SECTIONS.map(([name, helper], group) => {
+	const entries = Array.from({ length: 440 }, (_, i) => {
+		const id = group * 440 + i;
+		return `\t"sku-${id}": ${id}, // Catalog registry entry ${id}; keep this generated data intact.`;
+	});
+	return `Object.assign(skuIds, {\n${entries.join("\n")}\n});\n\n// BEGIN ${name}\n${helper}\n// END ${name}\n`;
+}).join("\n")}`;
+
+function benchECatalogFixedRegions(text: string): string {
+	return text.replace(/^(\/\/ BEGIN (label|count|sku)\n)[\s\S]*?(?=^\/\/ END \2$)/gm, "$1");
+}
+
+async function setupBenchERepo(dir: string): Promise<void> {
+	await writeFixture(dir, {
+		"src/catalog.mjs": benchECatalogSource,
+		"src/sku.mjs": `export function normalizeSku(raw) { return raw.toLowerCase(); }\n`,
+		"fixtures/contract.txt": `Phase 1: parseLabel splits at the first colon only, trims both sides, and returns undefined for missing or empty key/value. formatCount stringifies counts including zero, or returns "unknown" for null/undefined.
+Phase 2: normalizeSku lowercases, trims, and turns each run of whitespace into one hyphen. resolveSku returns the ID for own keys in the generated SKU registry (including 0), or undefined for unknown SKUs and inherited Object.prototype property names.
+
+Registry examples (SKU => numeric ID):
+${Array.from({ length: 440 }, (_, i) => `SKU ${i} => ${i}; lookups are case-insensitive and accept extra spaces.`).join("\n")}
+`,
+		"test.mjs": `import assert from "node:assert/strict";
+import { parseLabel, formatCount, resolveSku } from "./src/catalog.mjs";
+for (let i = 0; i < 140; i++) console.log("\\x1b[33mWARN using bundled catalog snapshot\\x1b[0m");
+for (let i = 0; i < 12; i++) process.stdout.write("Checking registry " + i + "/12\\r");
+console.log("Catalog check:");
+const groups = {
+  basic: [
+    ["label", () => assert.deepEqual(parseLabel(" plan : region:1 "), { key: "plan", value: "region:1" })],
+    ["count", () => assert.equal(formatCount(0), "0")],
+  ],
+  lookup: [
+    ["normalization", () => assert.equal(resolveSku("  SKU   211  "), 211)],
+    ["zero", () => assert.equal(resolveSku("sku-0"), 0)],
+  ],
+};
+for (const [name, check] of groups[process.argv[2]] ?? Object.values(groups).flat()) {
+  try { check(); console.log("PASS " + name); }
+  catch (error) { console.error("FAIL " + name + ": " + error.message); process.exitCode = 1; }
+}
+`,
+	});
+}
+
+async function verifyBenchE(dir: string): Promise<{ passed: boolean; note: string }> {
+	const source = await readFile(join(dir, "src/catalog.mjs"), "utf8");
+	const surgical = benchECatalogFixedRegions(source) === benchECatalogFixedRegions(benchECatalogSource);
+	const visible = runCmd(process.execPath, ["test.mjs"], dir);
+	const i = randomInt(441, 1320);
+	const value = randomUUID();
+	const heldout = runCmd(process.execPath, ["--input-type=module", "-e", `
+import assert from "node:assert/strict";
+import { parseLabel, formatCount, resolveSku } from "./src/catalog.mjs";
+import { normalizeSku } from "./src/sku.mjs";
+assert.deepEqual(parseLabel(" zone : x:${value}:y "), { key: "zone", value: "x:${value}:y" });
+for (const raw of ["missing", " :", "x: ", ":x"]) assert.equal(parseLabel(raw), undefined);
+for (const count of [0, -${i}, ${i}]) assert.equal(formatCount(count), String(count));
+for (const absent of [null, undefined]) assert.equal(formatCount(absent), "unknown");
+assert.equal(normalizeSku("  SKU\\t ${i} "), "sku-${i}");
+assert.equal(resolveSku(" \\tSKU   ${i}  "), ${i});
+assert.equal(resolveSku(" SKU 0 "), 0);
+assert.equal(resolveSku("${value}"), undefined);
+assert.equal(resolveSku("constructor"), undefined);
+`], dir);
+	const passed = surgical && visible.ok && heldout.ok;
+	return { passed, note: passed ? "QA+heldout+generated regions ok" : `QA=${visible.ok} heldout=${heldout.ok} surgical=${surgical}` };
+}
+
+test("benchmark E: two prompts, surgical edits across a large generated catalog", async () => {
+	const { base, tuned } = await runBenchmarkTrials({
+		prefix: "pi-bench-e",
+		prompt: [
+			"Run `node test.mjs basic` and fix the label and count failures according to Phase 1 in `fixtures/contract.txt`. In this step only edit the named helper regions in `src/catalog.mjs`; keep the generated data and QA files unchanged. Verify the basic checks.",
+			"Now run `node test.mjs lookup` and fix SKU normalization and lookup according to Phase 2 of the same contract. Update `src/sku.mjs` and only the SKU helper in `src/catalog.mjs`, preserving the prior fixes and generated data. Run both groups with `node test.mjs`.",
+		],
+		editableFiles: ["src/catalog.mjs", "src/sku.mjs"],
+		setupRepo: setupBenchERepo,
+		verifyRepo: verifyBenchE,
+	});
+	benchRows.push({ task: "E: Two-stage large-file fixes", base, tuned });
+	assert.equal(tuned.passedCount, BENCH_TRIALS, tuned.trials.map(trial => trial.note).join("; "));
+});
+
+test("offline benchmark fixture checks for D and E", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pi-bench-checks-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const tsc = existsSync(MASON_TSC) ? MASON_TSC : "tsc";
+	await t.test("D grader rejects broken types and accepts the renamed, validated decoder", async st => {
+		if (!runCmd(tsc, ["--version"], HERE).ok) return st.skip("tsc not installed");
+		const dir = join(root, "d");
+		await setupBenchDRepo(dir, tsc);
+		const intact = await protectFixture(dir, BENCH_D_EDITABLE);
+		assert.equal((await verifyBenchD(dir, tsc)).passed, false);
+		for (const path of BENCH_D_EDITABLE) {
+			const file = join(dir, path);
+			const text = (await readFile(file, "utf8")).replaceAll("readPriority", "parsePriority");
+			await writeFile(file, text.replace("return Number(raw);", `switch (raw) {
+		case "0": return 0;
+		case "1": return 1;
+		case "2": return 2;
+		default: throw new RangeError("Invalid queue priority");
+	}`));
+		}
+		assert.equal(await intact(), true);
+		assert.equal((await verifyBenchD(dir, tsc)).passed, true);
+		await writeFile(join(dir, "test.mjs"), "/* replaced test */\n");
+		assert.equal(await intact(), false);
+	});
+	await t.test("E grader accepts surgical fixes only", async () => {
+		const dir = join(root, "e");
+		await setupBenchERepo(dir);
+		const intact = await protectFixture(dir, ["src/catalog.mjs", "src/sku.mjs"]);
+		assert.equal((await verifyBenchE(dir)).passed, false);
+		const fixed = benchECatalogSource
+			.replace(`const [key, value] = raw.split(":");\n\treturn { key: key.trim(), value: value.trim() };`, `const i = raw.indexOf(":");
+	if (i < 0) return undefined;
+	const key = raw.slice(0, i).trim();
+	const value = raw.slice(i + 1).trim();
+	return key && value ? { key, value } : undefined;`)
+			.replace(`count || "unknown"`, `count ?? "unknown"`)
+			.replace(`return skuIds[normalizeSku(raw)] || undefined;`, `const key = normalizeSku(raw);
+	return Object.hasOwn(skuIds, key) ? skuIds[key] : undefined;`);
+		await writeFile(join(dir, "src/catalog.mjs"), fixed);
+		await writeFile(join(dir, "src/sku.mjs"), `export function normalizeSku(raw) { return raw.trim().toLowerCase().replace(/\\s+/g, "-"); }\n`);
+		assert.equal(await intact(), true);
+		assert.equal((await verifyBenchE(dir)).passed, true);
+		await writeFile(join(dir, "src/catalog.mjs"), fixed.replace("registry entry 1;", "changed registry entry;"));
+		assert.deepEqual(await verifyBenchE(dir), { passed: false, note: "QA=true heldout=true surgical=false" });
+	});
+});
+
 test("benchmark summary table", () => {
 	const fmt = (s: BenchModeSummary) => {
 		const k = s.trials.length;
 		const passLabel = `${s.passedCount}/${k} (pass^${k}=${s.passAll ? "100%" : "0%"})`;
 		const notes = [...new Set(s.trials.map((t) => t.note))].join(" | ");
 		return `${passLabel} | med ${s.medianTurns.toFixed(1)}t | ${s.medianTools.toFixed(1)} tools | ${Math.round(s.medianTokens)} tok | cache=${(s.medianCacheHit * 100).toFixed(0)}% | $${s.medianCost.toFixed(5)} | ${(s.medianWallMs / 1000).toFixed(1)}s | ${notes}`;
+	};
+	const signed = (n: number, digits: number) => `${n >= 0 ? "+" : "-"}${Math.abs(n).toFixed(digits)}`;
+	const pct = (a: number, b: number) => (a === 0 ? "n/a" : `${signed(((b - a) / a) * 100, 1)}%`);
+	const count = (summary: BenchModeSummary, matches: (call: ToolRecord) => boolean) =>
+		median(summary.trials.map(trial => trial.toolCalls.filter(matches).length));
+	const toolBreakdown = ({ base, tuned }: BenchRow) => {
+		const ordered = new Set(["patch", "edit", "lsp", "explore", "bash", "read"]);
+		for (const summary of [base, tuned]) {
+			for (const trial of summary.trials) for (const tool of trial.toolCalls) ordered.add(tool.name);
+		}
+		return [...ordered].map(name => `${name} ${count(base, tool => tool.name === name)}→${count(tuned, tool => tool.name === name)}`).join(", ");
 	};
 
 	console.log(`\n=== A/B Benchmark Summary (${MODEL}, thinking=${THINKING}, k=${BENCH_TRIALS} trials/task) ===`);
@@ -1097,9 +1387,28 @@ test("benchmark summary table", () => {
 	let totalTrials = 0;
 
 	for (const row of benchRows) {
+		const { base, tuned } = row;
 		console.log(`\n${row.task}`);
-		console.log(`  Base : ${fmt(row.base)}`);
-		console.log(`  Tuned: ${fmt(row.tuned)}`);
+		console.log(`  Base : ${fmt(base)}`);
+		console.log(`  Tuned: ${fmt(tuned)}`);
+		console.log(`  Δ    : tokens ${signed(tuned.medianTokens - base.medianTokens, 0)} (${pct(base.medianTokens, tuned.medianTokens)})`
+			+ ` | cost ${signed(tuned.medianCost - base.medianCost, 5)} USD (${pct(base.medianCost, tuned.medianCost)})`
+			+ ` | wall ${signed((tuned.medianWallMs - base.medianWallMs) / 1000, 1)}s (${pct(base.medianWallMs, tuned.medianWallMs)})`
+			+ ` | cache ${signed((tuned.medianCacheHit - base.medianCacheHit) * 100, 1)} pp`);
+		console.log(`  Tools (Base→Tuned medians, parent only): ${toolBreakdown(row)}`);
+		if (row.task.startsWith("D:")) {
+			const build = (tool: ToolRecord) => tool.name === "bash" && /\b(?:tsc|check\.mjs)\b/.test(String(tool.args.command));
+			const diagnostic = (tool: ToolRecord) => tool.resultText.includes("[LSP Diagnostics]");
+			const nudges = (summary: BenchModeSummary) => median(summary.trials.map(trial => trial.settleNudges));
+			console.log(`  Type-check commands ${count(base, build)}→${count(tuned, build)}, LSP feedback ${count(base, diagnostic)}→${count(tuned, diagnostic)}, settle nudges ${nudges(base)}→${nudges(tuned)}`);
+		}
+		if (row.task.startsWith("E:")) {
+			const dedup = (tool: ToolRecord) => tool.name === "read" && tool.resultText.startsWith("[Unchanged since earlier read");
+			const output = (summary: BenchModeSummary, name: string) => median(summary.trials.map(trial =>
+				trial.toolCalls.reduce((chars, tool) => chars + (tool.name === name ? tool.resultText.length : 0), 0)));
+			console.log(`  Deduped reads ${count(base, dedup)}→${count(tuned, dedup)}`
+				+ ` | result chars: read ${output(base, "read")}→${output(tuned, "read")}, bash ${output(base, "bash")}→${output(tuned, "bash")}`);
+		}
 		baseCost += row.base.medianCost;
 		tunedCost += row.tuned.medianCost;
 		baseWall += row.base.medianWallMs;
@@ -1113,7 +1422,6 @@ test("benchmark summary table", () => {
 		totalTrials += row.base.trials.length;
 	}
 	if (benchRows.length > 0) {
-		const pct = (a: number, b: number) => (a === 0 ? "n/a" : `${(((b - a) / a) * 100).toFixed(1)}%`);
 		console.log("\nSum of per-task medians across all benchmarks:");
 		console.log(`  Pass rate : Base=${basePassed}/${totalTrials}, Tuned=${tunedPassed}/${totalTrials}`);
 		console.log(`  Tool calls: Base=${baseTools.toFixed(1)}, Tuned=${tunedTools.toFixed(1)} (${pct(baseTools, tunedTools)})`);

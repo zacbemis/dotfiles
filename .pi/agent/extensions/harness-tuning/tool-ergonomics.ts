@@ -7,6 +7,10 @@ const BINARY_SNIFF_BYTES = 8_192;
 const PAST_EOF_TAIL_LINES = 100;
 const PAST_EOF_MAX_BYTES = 50 * 1024;
 const DIR_LIST_MAX_ENTRIES = 200;
+const EDIT_MATCH_LINE_LIMIT = 100;
+const EDIT_MATCH_CONTEXT_LIMIT = 8;
+const EDIT_MATCH_CONTEXT_CHARS = 120;
+const EDIT_DUPLICATE_ERROR = /Found \d+ occurrences of (?:the text|edits\[\d+\]) in .*?(?:The text|Each oldText) must be unique\./s;
 
 export function clampLongLines(text: string, maxChars = MAX_READ_LINE_CHARS): { text: string; changed: boolean } {
 	let changed = false;
@@ -347,7 +351,7 @@ export function extractFailedEditBlock(
 	const path = typeof input.path === "string" ? input.path : undefined;
 	if (!path) return undefined;
 
-	const indexedMatch = errorText.match(/Could not find edits\[(\d+)\]/);
+	const indexedMatch = errorText.match(/(?:Could not find|occurrences of) edits\[(\d+)\]/);
 	if (Array.isArray(input.edits) && input.edits.length > 0) {
 		const idx = indexedMatch ? Number(indexedMatch[1]) : 0;
 		const entry = input.edits[idx];
@@ -374,17 +378,64 @@ export function extractFailedEditBlock(
 	return undefined;
 }
 
+function normalizeEditText(text: string): string {
+	// Pi counts duplicates after fuzzy normalization, even if one occurrence is exact.
+	return text.replace(/\r\n?/g, "\n").normalize("NFKC")
+		.split("\n").map(line => line.trimEnd()).join("\n")
+		.replace(/[\u2018-\u201B]/g, "'")
+		.replace(/[\u201C-\u201F]/g, '"')
+		.replace(/[\u2010-\u2015\u2212]/g, "-")
+		.replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, " ");
+}
+
+function formatDuplicateEditHint(content: string, oldText: string): string {
+	const normalized = normalizeEditText(content);
+	const needle = normalizeEditText(oldText);
+	if (!needle) return "";
+	const lines = content.split(/\r\n?|\n/);
+	const matches: number[] = [];
+	let line = 0;
+	let nextBreak = normalized.indexOf("\n");
+	let total = 0;
+	for (let offset = normalized.indexOf(needle); offset !== -1; offset = normalized.indexOf(needle, offset + needle.length)) {
+		while (nextBreak !== -1 && nextBreak < offset) {
+			line++;
+			nextBreak = normalized.indexOf("\n", nextBreak + 1);
+		}
+		if (matches.length < EDIT_MATCH_LINE_LIMIT) matches.push(line + 1);
+		total++;
+	}
+	if (total < 2) return "";
+
+	const omitted = total - matches.length;
+	const header = `Matching start lines: ${matches.join(", ")}${omitted ? ` (+${omitted} more)` : ""}. Add unique surrounding text to oldText.`;
+	const span = countLines(needle);
+	const context = [...new Set(matches)].slice(0, EDIT_MATCH_CONTEXT_LIMIT).map(start => {
+		const end = start + span - 1;
+		const preview = [...new Set([start - 1, start, end, end + 1])];
+		return preview.flatMap((number, i) => {
+			const text = lines[number - 1];
+			if (text === undefined) return [];
+			const prefix = i > 0 && number > preview[i - 1]! + 1 ? "…\n" : "";
+			return [`${prefix}${number}: ${text.length > EDIT_MATCH_CONTEXT_CHARS ? `${text.slice(0, EDIT_MATCH_CONTEXT_CHARS)}…` : text}`];
+		}).join("\n");
+	});
+	return [header, ...context].join("\n\n");
+}
+
 export async function buildEditMissHint(
 	cwd: string,
 	input: Record<string, unknown>,
 	errorText: string,
 ): Promise<string> {
-	if (!errorText.includes("Could not find")) return "";
+	const duplicate = EDIT_DUPLICATE_ERROR.test(errorText);
+	if (!duplicate && !errorText.includes("Could not find")) return "";
 	const failed = extractFailedEditBlock(input, errorText);
 	if (!failed) return "";
 
 	try {
 		const fileContent = await readFile(resolveUserPath(cwd, failed.path), "utf-8");
+		if (duplicate) return formatDuplicateEditHint(fileContent, failed.oldText);
 		const fileLines = fileContent.replace(/\r\n/g, "\n").split("\n");
 		const oldLines = failed.oldText.replace(/\r\n/g, "\n").split("\n");
 		const newLines = failed.newText?.replace(/\r\n/g, "\n").split("\n");

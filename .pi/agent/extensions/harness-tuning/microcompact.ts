@@ -1,3 +1,8 @@
+import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 export const MICROCOMPACT_DISABLE_ENV = "PI_HARNESS_MICROCOMPACT";
 
 const ANTHROPIC_CACHE_TTL_MS = 5 * 60_000;
@@ -9,6 +14,7 @@ const DEFAULT_MIN_CONTEXT_CHARS = 100_000;
 const MAX_DYNAMIC_CONTEXT_CHARS = 160_000;
 const MIN_DYNAMIC_CONTEXT_CHARS = 80_000;
 const ERROR_PREVIEW_EDGE_CHARS = 300;
+const IMAGE_ESTIMATED_CHARS = 4_000;
 
 const PRUNABLE_TOOLS = new Set(["read", "bash", "grep", "find", "ls", "explore"]);
 
@@ -120,6 +126,8 @@ function estimateMessageChars(message: MicrocompactMessageLike): number {
 			chars += typed.thinking.length;
 		} else if (typed.type === "toolCall") {
 			chars += JSON.stringify(typed.arguments ?? {}).length;
+		} else if (typed.type === "image") {
+			chars += IMAGE_ESTIMATED_CHARS;
 		}
 	}
 	return chars;
@@ -167,6 +175,16 @@ function summarizeCallTarget(toolName: string, callArgs: Record<string, unknown>
 	return toolName;
 }
 
+function spillToolOutput(text: string): string | undefined {
+	try {
+		const path = join(tmpdir(), `pi-microcompact-${randomUUID()}.log`);
+		writeFileSync(path, text, { flag: "wx", mode: 0o600 });
+		return path;
+	} catch {
+		return undefined;
+	}
+}
+
 function buildPrunedStub(
 	toolName: string,
 	callArgs: Record<string, unknown> | undefined,
@@ -175,7 +193,8 @@ function buildPrunedStub(
 ): string {
 	const target = summarizeCallTarget(toolName, callArgs);
 	const lines = originalText.split("\n").length;
-	const header = `[Microcompacted ${target} (${lines} lines, ${originalText.length.toLocaleString("en-US")} chars${isError ? ", error" : ""}) — re-run tool if full output is needed]`;
+	const spill = toolName === "read" ? undefined : spillToolOutput(originalText);
+	const header = `[Microcompacted ${target} (${lines} lines, ${originalText.length.toLocaleString("en-US")} chars${isError ? ", error" : ""})${spill ? `]\nFull output: ${spill}` : " — re-run tool if full output is needed]"}`;
 	if (!isError) return header;
 
 	const head = originalText.slice(0, ERROR_PREVIEW_EDGE_CHARS).trim();

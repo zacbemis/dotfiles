@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.7.0",
+  "lastChangelogVersion": "1.8.0",
   "theme": "dark",
   "defaultProvider": "openai-codex-2",
   "defaultModel": "gpt-6.1-sol",
@@ -18,6 +18,14 @@
         "keepRecentTokens": 15000
       },
       "openai-codex/gpt-6.2-astra": {
+        "reserveTokens": 92000,
+        "keepRecentTokens": 15000
+      },
+      "openai-codex-2/gpt-6.2-sol": {
+        "reserveTokens": 300000,
+        "keepRecentTokens": 15000
+      },
+      "openai-codex-2/gpt-6.2-astra": {
         "reserveTokens": 92000,
         "keepRecentTokens": 15000
       }

@@ -8,6 +8,8 @@ export const EXPLORE_TIMEOUT_MS = 150_000;
 export const MAX_EXPLORE_OUTPUT_CHARS = 16_000;
 
 const KILL_GRACE_MS = 3_000;
+const MAX_STDERR_CHARS = 16_384;
+const MAX_STDOUT_BUFFER_CHARS = 2 * 1024 * 1024;
 
 const EXPLORE_SYSTEM_PROMPT = `You are a fast, read-only codebase exploration subagent.
 Answer the caller's question accurately using only read, grep, find, and ls (or read-only inspection).
@@ -51,8 +53,8 @@ export function selectExploreModel(
 
 	const currentId = current.id.toLowerCase();
 
-	if (current.provider === "openai-codex" && currentId.includes("gpt-6.2-sol")) {
-		const fast = findModel("openai-codex", (id) => id === "gpt-6.2-astra");
+	if (current.provider.startsWith("openai-codex") && currentId.includes("gpt-6.2-sol")) {
+		const fast = findModel(current.provider, (id) => id === "gpt-6.2-astra");
 		if (fast) return fast;
 	}
 
@@ -219,8 +221,10 @@ export async function runExploreSubagent(options: ExploreRunOptions): Promise<Ex
 	const args = buildExploreArgs(options.task, selected);
 
 	return new Promise((resolvePromise, rejectPromise) => {
+		const detached = process.platform !== "win32";
 		const child = spawn("pi", args, {
 			cwd,
+			detached,
 			stdio: ["ignore", "pipe", "pipe"],
 			env: {
 				...process.env,
@@ -236,14 +240,33 @@ export async function runExploreSubagent(options: ExploreRunOptions): Promise<Ex
 		let settled = false;
 		let aborted = false;
 		let timedOut = false;
+		let terminating = false;
 		let killTimer: ReturnType<typeof setTimeout> | undefined;
 
+		const signalTree = (signal: NodeJS.Signals) => {
+			if (detached && typeof child.pid === "number") {
+				try {
+					process.kill(-child.pid, signal);
+					return;
+				} catch {
+					// Fall back to direct child signal if process group already exited.
+				}
+			}
+			try {
+				child.kill(signal);
+			} catch {
+				// Ignore ESRCH when process has already exited.
+			}
+		};
+
 		const terminateChild = () => {
-			if (child.exitCode !== null || child.killed) return;
-			child.kill("SIGTERM");
+			if (child.exitCode !== null || terminating) return;
+			terminating = true;
+			signalTree("SIGTERM");
 			killTimer = setTimeout(() => {
-				if (child.exitCode === null) child.kill("SIGKILL");
+				if (child.exitCode === null) signalTree("SIGKILL");
 			}, KILL_GRACE_MS);
+			killTimer.unref?.();
 		};
 
 		const timeoutTimer = setTimeout(() => {
@@ -293,10 +316,15 @@ export async function runExploreSubagent(options: ExploreRunOptions): Promise<Ex
 				handleLine(line);
 				newlineIdx = stdoutBuffer.indexOf("\n");
 			}
+			if (stdoutBuffer.length > MAX_STDOUT_BUFFER_CHARS) {
+				stdoutBuffer = "";
+			}
 		});
 
 		child.stderr.on("data", (chunk: Buffer) => {
-			stderr += chunk.toString("utf-8");
+			if (stderr.length < MAX_STDERR_CHARS) {
+				stderr += chunk.toString("utf-8").slice(0, MAX_STDERR_CHARS - stderr.length);
+			}
 		});
 
 		child.on("error", (error) => {

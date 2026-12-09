@@ -42,13 +42,13 @@ export function buildPromptGuidelines(options: {
 
 	if (options.activeTools.includes("remote_thread") && options.activeTools.includes("explore")) {
 		rules.push(
-			"When orchestrating work via remote_thread (implementor/reviewer), keep the main thread lean: check plan/git status briefly and delegate broad repo inspection to explore rather than reading dozens of source files directly.",
+			"When coordinating peers, check plan/status directly; delegate only broad surveys to explore.",
 		);
 	}
 
 	if (options.model?.provider === "antigravity-acp" && options.activeTools.includes("explore")) {
 		rules.push(
-			"Never chain more than ~5 view_file calls in the main thread to understand a project or gather context; call Pi's explore tool (pi_explore via pi-bridge, or parallel explore calls by area) instead of bulk view_file calls.",
+			"Use pi_explore via pi-bridge for broad surveys or 10+ files, not targeted lookups in small repos or specific bug/symbol traces.",
 		);
 	}
 

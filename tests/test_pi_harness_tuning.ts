@@ -45,6 +45,7 @@ import {
 import { applyProviderHeaders, tuneOpenAIResponsesPayload } from "../.pi/agent/extensions/harness-tuning/provider-tuning.ts";
 import { createReadDedupTracker, READ_DEDUP_DISABLE_ENV } from "../.pi/agent/extensions/harness-tuning/read-dedup.ts";
 import {
+	buildEditMissHint,
 	buildReadMissingPathHint,
 	clampLongLines,
 	detectBinaryFile,
@@ -260,8 +261,8 @@ test("prompt-tuning classifies model families, builds targeted rules, and render
 		model: { provider: "antigravity-acp", id: "gemini-4-neon" },
 		activeTools: ["read", "bash", "explore", "remote_thread"],
 	});
-	assert.ok(neonOrchestrator.some((r) => r.includes("pi_explore") && r.includes("view_file")));
-	assert.ok(neonOrchestrator.some((r) => r.includes("orchestrating work via remote_thread")));
+	assert.ok(neonOrchestrator.some((r) => r.includes("pi_explore") && r.includes("10+ files") && r.includes("not targeted lookups")));
+	assert.ok(neonOrchestrator.some((r) => r.includes("check plan/status directly") && r.includes("only broad surveys")));
 
 	const envText = buildEnvSection({
 		dateString: "Wed Nov 25 2026",
@@ -691,11 +692,11 @@ test("post-edit diagnostics catch JSON, JS, Python, shell, Go, and local oxlint 
 		assert.equal(await diag.checkFile(dir, "ok.mjs"), undefined);
 		assert.match((await diag.checkFile(dir, "bad.mjs")) ?? "", /SyntaxError/);
 
-		// Valid vs broken Python (ruff / python3).
+		// Valid vs broken Python (ruff / python3 ast fallback).
 		await writeFile(join(dir, "ok.py"), "def add(a, b):\n    return a + b\n", "utf-8");
-		await writeFile(join(dir, "bad.py"), "def broken():\n    return missing_var + 1\n", "utf-8");
+		await writeFile(join(dir, "bad.py"), "def broken(:\n    return 1\n", "utf-8");
 		assert.equal(await diag.checkFile(dir, "ok.py"), undefined);
-		assert.match((await diag.checkFile(dir, "bad.py")) ?? "", /F821|SyntaxError|missing_var/);
+		assert.match((await diag.checkFile(dir, "bad.py")) ?? "", /SyntaxError|invalid-syntax|E9/i);
 
 		// Valid vs broken shell via bash -n.
 		await writeFile(join(dir, "ok.sh"), "if true; then echo hi; fi\n", "utf-8");
@@ -887,7 +888,30 @@ test("warm-prefix compaction reuses transcript prefix, tracks patch file ops, an
 	}
 });
 
-test("cold-cache microcompactor prunes stale tool outputs only when cold and keeps stubs sticky on warm turns", () => {
+test("ambiguous edit hints use the failed edit's index and list fuzzy matches with bounded context", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "pi-duplicate-edit-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const path = "example.ts";
+	const file = join(dir, path);
+	const oldText = `return "same";\n}`;
+	await writeFile(file, ['function first() {', 'return “same”;  ', '}', 'function second() {', 'return "same";', '}'].join("\r\n"));
+	const hint = await buildEditMissHint(dir, {
+		path,
+		edits: [{ oldText: "first", newText: "renamed" }, { oldText, newText: "return value;\n}" }],
+	}, `Found 2 occurrences of edits[1] in ${path}. Each oldText must be unique. Please provide more context to make it unique.`);
+	assert.match(hint, /Matching start lines: 2, 5\./);
+	assert.match(hint, /1: function first\(\) \{/);
+	assert.match(hint, /4: function second\(\) \{/);
+
+	await writeFile(file, `match ${"x".repeat(200)}\n`.repeat(110));
+	const bounded = await buildEditMissHint(dir, { path, edits: [{ oldText: "match", newText: "different" }] },
+		`Found 110 occurrences of the text in ${path}. The text must be unique. Please provide more context to make it unique.`);
+	assert.match(bounded, /99, 100 \(\+10 more\)/);
+	assert.match(bounded, /…/);
+	assert.ok(bounded.length < 4_000);
+});
+
+test("cold-cache microcompactor prunes stale tool outputs only when cold and keeps stubs sticky on warm turns", async (t) => {
 	assert.equal(getProviderCacheTtlMs({ provider: "anthropic", id: "claude-sonnet-4" }), 5 * 60_000);
 	assert.equal(getProviderCacheTtlMs({ provider: "openai-codex", id: "gpt-6.2-sol" }), 10 * 60_000);
 
@@ -900,6 +924,11 @@ test("cold-cache microcompactor prunes stale tool outputs only when cold and kee
 
 	const bigRead = "line\n".repeat(400);
 	const bigErr = `START_ERROR ${"e".repeat(700)} END_ERROR`;
+	const spillPath = (stub: string) => {
+		const path = /^Full output: (.+)$/m.exec(stub)?.[1];
+		assert.ok(path, stub);
+		return path;
+	};
 	const makeHistory = () => [
 		{ role: "user", content: [{ type: "text", text: "investigate" }] },
 		{
@@ -931,7 +960,11 @@ test("cold-cache microcompactor prunes stale tool outputs only when cold and kee
 	const c3Text = (first[4]!.content as { text: string }[])[0]!.text;
 	const c4Text = (first[6]!.content as { text: string }[])[0]!.text;
 	assert.match(c1Text, /\[Microcompacted read of src\/huge\.ts/);
+	assert.doesNotMatch(c1Text, /Full output:/);
 	assert.match(c2Text, /\[Microcompacted bash `npm test`.*error/);
+	const path = spillPath(c2Text);
+	t.after(() => rm(path, { force: true }));
+	assert.equal(await readFile(path, "utf8"), bigErr);
 	assert.match(c2Text, /START_ERROR/);
 	assert.match(c2Text, /END_ERROR/);
 	assert.equal(c3Text, bigRead);
@@ -947,6 +980,7 @@ test("cold-cache microcompactor prunes stale tool outputs only when cold and kee
 	assert.ok(warm);
 	assert.equal(mc.prunedCount, 2);
 	assert.match((warm[2]!.content as { text: string }[])[0]!.text, /\[Microcompacted read of src\/huge\.ts/);
+	assert.deepEqual(warm[3]?.content, first[3]?.content);
 	assert.equal((warm[6]!.content as { text: string }[])[0]!.text, bigRead);
 
 	// Cold again after >10 min idle: now c4 ages out and gets pruned too.
@@ -960,6 +994,7 @@ test("cold-cache microcompactor prunes stale tool outputs only when cold and kee
 	mc.reset();
 	const initialClaude = mc.transformContext(makeHistory(), claude, t0);
 	assert.ok(initialClaude);
+	t.after(() => rm(spillPath((initialClaude[3]!.content as { text: string }[])[0]!.text), { force: true }));
 	assert.equal(mc.prunedCount, 2);
 	const warm1 = t0 + 4.5 * 60_000;
 	const warm2 = t0 + 9 * 60_000;
@@ -1096,6 +1131,66 @@ test("read-dedup tracker stubs unchanged duplicate reads, respects microcompact/
 		} finally {
 			delete process.env[READ_DEDUP_DISABLE_ENV];
 		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("patch regression: empty-context @@ insert, Add File overwrite protection, movePath freshness, and xAI header casing", async () => {
+	// 1. Empty-context insertion after @@ anchor inserts immediately after the anchor line, not EOF.
+	const inserted = applyUpdateChunks("function first() {\n}\n\nfunction second() {\n}\n", "a.ts", [
+		{ changeContext: "function first() {", oldLines: [], newLines: ["  return 1;"], endOfFile: false },
+	]);
+	assert.equal(inserted, "function first() {\n  return 1;\n}\n\nfunction second() {\n}\n");
+
+	// Without @@ anchor, empty-context insertion still appends to EOF.
+	const appended = applyUpdateChunks("line1\n", "a.ts", [
+		{ oldLines: [], newLines: ["line2"], endOfFile: false },
+	]);
+	assert.equal(appended, "line1\nline2\n");
+
+	const dir = await mkdtemp(join(tmpdir(), "pi-patch-regression-"));
+	try {
+		await writeFile(join(dir, "existing.txt"), "keep me\n", "utf-8");
+
+		// 2. *** Add File refuses to overwrite an existing file on disk.
+		await assert.rejects(
+			() =>
+				executePatchInDirectory(
+					dir,
+					"*** Begin Patch\n*** Add File: existing.txt\n+clobbered\n*** End Patch",
+				),
+			/File already exists: existing\.txt/,
+		);
+		assert.equal(await readFile(join(dir, "existing.txt"), "utf-8"), "keep me\n");
+
+		// Deleting and re-adding the same file in one patch is still allowed.
+		await executePatchInDirectory(
+			dir,
+			"*** Begin Patch\n*** Delete File: existing.txt\n*** Add File: existing.txt\n+replaced\n*** End Patch",
+		);
+		assert.equal(await readFile(join(dir, "existing.txt"), "utf-8"), "replaced\n");
+
+		// 3. file-freshness checks patch movePath destinations too.
+		await writeFile(join(dir, "src.txt"), "from\n", "utf-8");
+		await writeFile(join(dir, "dest.txt"), "v1\n", "utf-8");
+		const freshness = createFileFreshnessTracker({ mtimeToleranceMs: 50 });
+		await freshness.recordFromDisk(dir, "src.txt");
+		await freshness.recordFromDisk(dir, "dest.txt");
+		await writeFile(join(dir, "dest.txt"), "v2 external edit\n", "utf-8");
+
+		const moveHunks = parsePatch(
+			"*** Begin Patch\n*** Update File: src.txt\n*** Move to: dest.txt\n@@\n-from\n+moved\n*** End Patch",
+		);
+		const check = await freshness.checkPathsForPatch(dir, moveHunks);
+		assert.equal(check.stale, true);
+		assert.equal(check.displayPath, "dest.txt");
+
+		// 4. Case-insensitive xAI header deduplication.
+		const headers: Record<string, string | null> = { "X-Grok-Conv-Id": "existing-id" };
+		applyProviderHeaders(headers, { provider: "xai", id: "grok-4" }, "new-session");
+		assert.equal(headers["x-grok-conv-id"], undefined);
+		assert.equal(headers["X-Grok-Conv-Id"], "existing-id");
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}

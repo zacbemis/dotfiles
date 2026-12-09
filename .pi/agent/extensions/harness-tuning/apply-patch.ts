@@ -1,4 +1,4 @@
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { applyUpdateChunks, type PatchHunk, parsePatch } from "./patch-parser.ts";
 
@@ -146,6 +146,22 @@ export async function executePatchInDirectory(
 			const displayPath = formatDisplayPath(cwd, absPath);
 
 			if (hunk.type === "add") {
+				const stagedValue = staged.get(absPath);
+				if (stagedValue !== null) {
+					if (stagedValue !== undefined) {
+						throw new Error(`File already exists: ${displayPath}. Use *** Update File to modify it.`);
+					}
+					let exists = false;
+					try {
+						await access(absPath);
+						exists = true;
+					} catch (error) {
+						if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+					}
+					if (exists) {
+						throw new Error(`File already exists: ${displayPath}. Use *** Update File to modify it.`);
+					}
+				}
 				const body = hunk.contents.length > 0 && !hunk.contents.endsWith("\n") ? `${hunk.contents}\n` : hunk.contents;
 				staged.set(absPath, body);
 				summary.push({ status: "A", path: displayPath });

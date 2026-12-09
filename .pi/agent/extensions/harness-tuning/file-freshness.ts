@@ -99,10 +99,19 @@ export function createFileFreshnessTracker(options?: { mtimeToleranceMs?: number
 					addedInPatch.add(absPath);
 					continue;
 				}
-				if (addedInPatch.has(absPath) || checked.has(absPath)) continue;
-				checked.add(absPath);
-				const result = await checkAbsPath(cwd, absPath);
-				if (result.stale) return result;
+				if (!addedInPatch.has(absPath) && !checked.has(absPath)) {
+					checked.add(absPath);
+					const result = await checkAbsPath(cwd, absPath);
+					if (result.stale) return result;
+				}
+				if (hunk.type === "update" && hunk.movePath) {
+					const moveAbs = resolveTrackedPath(cwd, hunk.movePath);
+					if (!addedInPatch.has(moveAbs) && !checked.has(moveAbs)) {
+						checked.add(moveAbs);
+						const moveResult = await checkAbsPath(cwd, moveAbs);
+						if (moveResult.stale) return moveResult;
+					}
+				}
 			}
 			return { stale: false };
 		},

@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
-import { linkedRequest, request } from "./bridge.mjs";
+import { linkedRequest, request, stageLocal } from "./bridge.mjs";
 
 export interface Machine {
 	name: string;
@@ -61,9 +60,10 @@ export function herdr(machine: Machine, args: string[], signal?: AbortSignal, ti
 
 export async function callBridge<T>(machine: Machine, payload: object, signal?: AbortSignal, timeout = 8_000): Promise<T> {
 	signal?.throwIfAborted();
-	if (machine.via) return await linkedRequest(machine.via, payload) as T;
-	if (!machine.ssh) return await request(payload) as T;
+	if (machine.via) return await linkedRequest(machine.via, payload, { signal, timeout }) as T;
+	if (!machine.ssh) return await request(payload, { signal, timeout }) as T;
 	const output = await ssh(machine.ssh, 'node "$HOME/.pi/agent/extensions/remote-thread/bridge.mjs" rpc', timeout, signal, Buffer.from(JSON.stringify(payload)));
+	signal?.throwIfAborted();
 	if (output.code !== 0) throw new Error(`Native transport: ${failure(output)}`);
 	const response = JSON.parse(output.stdout);
 	if (response.error) throw new Error(response.error);
@@ -79,14 +79,18 @@ export function failure(result: Result): string {
 }
 
 export async function stage(machine: Machine, bytes: Buffer, signal?: AbortSignal): Promise<string> {
-	if (machine.via) return callBridge<string>(machine, { op: "stage", bytes: bytes.toString("base64") }, signal);
-	if (!machine.ssh) {
-		const dir = await mkdtemp("/tmp/pi-thread.");
-		await chmod(dir, 0o700);
-		await writeFile(`${dir}/attachment`, bytes, { mode: 0o600, flag: "wx", signal });
-		return `${dir}/attachment`;
-	}
-	const result = await ssh(machine.ssh, 'umask 077; dir=$(mktemp -d /tmp/pi-thread.XXXXXXXX) && tee "$dir/attachment" >/dev/null && printf "%s\\n" "$dir/attachment"', 15_000, signal, bytes);
+	signal?.throwIfAborted();
+	if (machine.via) return callBridge<string>(machine, { op: "stage", bytes: bytes.toString("base64") }, signal, 15_000);
+	if (!machine.ssh) return stageLocal(bytes, signal);
+	const upload = [
+		'umask 077; dir=$(mktemp -d /tmp/pi-thread.XXXXXXXX) || exit 1',
+		`trap 'rm -f -- "$dir/attachment"; rmdir -- "$dir"' EXIT`,
+		`trap 'exit 1' HUP INT TERM`,
+		`tee "$dir/attachment" >/dev/null && [ "$(wc -c < "$dir/attachment")" -eq ${bytes.length} ] || exit 1`,
+		'printf "%s\\n" "$dir/attachment" && trap - EXIT',
+	].join("; ");
+	const result = await ssh(machine.ssh, upload, 15_000, signal, bytes);
+	signal?.throwIfAborted();
 	if (result.code !== 0) throw new Error(`Attachment upload failed: ${failure(result)}`);
 	const path = result.stdout.trim();
 	if (!/^\/tmp\/pi-thread\.[A-Za-z0-9]+\/attachment$/.test(path)) throw new Error("Attachment upload returned an unexpected path; no message was sent.");

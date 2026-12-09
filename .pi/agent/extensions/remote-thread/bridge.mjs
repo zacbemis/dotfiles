@@ -1,9 +1,9 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readdir, realpath, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -84,24 +84,40 @@ export async function endpointAlive(id) {
 	});
 }
 
-async function call(path, request) {
+async function call(path, request, { signal, timeout = request.op === 'launch' ? 59_000 : 6000 } = {}) {
+	signal?.throwIfAborted();
+	const body = JSON.stringify(request);
 	return new Promise((resolve, reject) => {
 		const socket = createConnection(path);
-		socket.on('error', reject);
-		socket.on('close', () => reject(new Error('Thread closed without responding.')));
-		socket.on('connect', () => socket.end(JSON.stringify(request)));
-		receive(socket, response => response.error ? reject(new Error(response.error)) : resolve(response.result), request.op === 'launch' ? 59_000 : 6000);
+		const cleanup = () => {
+			clearTimeout(timer);
+			signal?.removeEventListener('abort', abort);
+			socket.destroy();
+		};
+		const fail = error => { cleanup(); reject(error); };
+		const abort = () => fail(signal.reason);
+		const timer = setTimeout(() => fail(new Error('Pi thread bridge timed out.')), timeout);
+		signal?.addEventListener('abort', abort, { once: true });
+		socket.on('error', fail);
+		socket.on('close', () => fail(new Error('Thread closed without responding.')));
+		socket.on('connect', () => socket.end(body));
+		receive(socket, response => {
+			if (response.error) fail(new Error(response.error));
+			else { cleanup(); resolve(response.result); }
+		}, 0);
 	});
 }
 
-export async function request(input) {
+export async function request(input, { signal, timeout = input.op === 'launch' ? 60_000 : 8000 } = {}) {
+	signal?.throwIfAborted();
 	// A Pi session or SSH relay can outlive an extension update. Build worker
 	// arguments in a fresh bridge process, not in the long-lived caller.
 	if ((input.op === 'launch' && input.mode === 'standalone') || input.op === 'mail_accept' || input.op === 'mail_status') {
 		return new Promise((resolve, reject) => {
 			const child = execFile(process.execPath, [cli, 'rpc'], {
-				timeout: input.op === 'launch' ? 60_000 : 8000, killSignal: 'SIGKILL',
+				timeout, signal, killSignal: 'SIGKILL',
 			}, (error, stdout) => {
+				if (signal?.aborted) { reject(signal.reason); return; }
 				if (error) { reject(new Error(`Local Pi thread bridge did not complete (${error.code ?? error.signal ?? 'unknown error'}).`)); return; }
 				try {
 					const response = JSON.parse(stdout);
@@ -113,16 +129,33 @@ export async function request(input) {
 			child.stdin.end(JSON.stringify(input));
 		});
 	}
-	return dispatch(input);
+	return dispatch(input, { signal, timeout });
 }
 
-async function dispatch(input) {
+export async function stageLocal(bytes, signal) {
+	signal?.throwIfAborted();
+	const dir = await mkdtemp(join(tmpdir(), 'pi-thread.'));
+	const path = join(dir, 'attachment');
+	try {
+		await writeFile(path, bytes, { mode: 0o600, flag: 'wx', signal });
+		signal?.throwIfAborted();
+		return path;
+	} catch (error) {
+		await rm(dir, { recursive: true, force: true }).catch(() => {});
+		signal?.throwIfAborted();
+		throw error;
+	}
+}
+
+async function dispatch(input, options) {
 	const directory = await registry();
+	options?.signal?.throwIfAborted();
 	if (input.op === 'list') {
 		const sockets = (await readdir(directory)).filter(name => name.endsWith('.sock') && idPattern.test(name.slice(0, -5)));
 		const threads = await Promise.all(sockets.slice(0, 128).map(async name => {
-			try { return await call(join(directory, name), { op: 'info' }); }
+			try { return await call(join(directory, name), { op: 'info' }, options); }
 			catch (error) {
+				options?.signal?.throwIfAborted();
 				if (error.code === 'ECONNREFUSED') await unlink(join(directory, name)).catch(() => {});
 				return undefined;
 			}
@@ -131,7 +164,7 @@ async function dispatch(input) {
 	}
 	if (input.op === 'mail_list') {
 		const known = mailbox().threads();
-		const live = new Map((await request({ op: 'list' })).map(thread => [thread.session, thread]));
+		const live = new Map((await request({ op: 'list' }, options)).map(thread => [thread.session, thread]));
 		return known.map(thread => live.get(thread.session) ?? { ...thread, status: 'offline' });
 	}
 	if (input.op === 'mail_accept') return wake(mailbox().accept(input), input.session);
@@ -142,17 +175,15 @@ async function dispatch(input) {
 		if (typeof input.bytes !== 'string' || input.bytes.length > 1_398_104) throw new Error('Invalid attachment.');
 		const bytes = Buffer.from(input.bytes, 'base64');
 		if (bytes.length > 1024 * 1024) throw new Error('Attachment exceeds 1 MiB.');
-		const dir = await mkdtemp('/tmp/pi-thread.');
-		const path = join(dir, 'attachment');
-		await writeFile(path, bytes, { mode: 0o600, flag: 'wx' });
-		return path;
+		return stageLocal(bytes, options?.signal);
 	}
-	return call(pathFor(directory, input.endpoint), input);
+	return call(pathFor(directory, input.endpoint), input, options);
 }
 
-export async function linkedRequest(alias, input) {
+export async function linkedRequest(alias, input, options) {
 	if (!validAlias(alias)) throw new Error('Invalid thread link.');
-	return call(join(await registry(), `route-${alias}.sock`), input);
+	options?.signal?.throwIfAborted();
+	return call(join(await registry(), `route-${alias}.sock`), input, options);
 }
 
 export function ensureLink(target, alias) {
@@ -185,22 +216,30 @@ async function link(target, alias) {
 	}
 }
 
+async function isThreadLive(thread, session) {
+	return thread.endpoint ? endpointAlive(thread.endpoint) :
+		(await request({ op: 'list' })).some(candidate => candidate.session === session);
+}
+
 async function wake(status, session) {
 	if (status?.status !== 'queued') return status;
 	const store = mailbox();
 	const thread = store.wakeCandidate(session, Date.now());
-	if (!thread || (thread.endpoint ? await endpointAlive(thread.endpoint) :
-		(await request({ op: 'list' })).some(candidate => candidate.session === session))) return status;
-	try {
-		await startWorker(session, thread.title ?? 'Pi thread', 'resume');
-	} catch {
-		const attempt = store.beginWake(session, Date.now());
-		if (attempt) store.wakeFailed(session, attempt.attempts, Date.now());
-	}
+	if (!thread || await isThreadLive(thread, session)) return status;
+	await startWorker(session, thread.title ?? 'Pi thread', 'resume', [], {
+		async shouldStart() {
+			const current = store.wakeCandidate(session, Date.now());
+			return current && (current.endpoint === thread.endpoint || !await isThreadLive(current, session));
+		},
+		onSpawnError() {
+			const attempt = store.beginWake(session, Date.now());
+			if (attempt) store.wakeFailed(session, attempt.attempts, Date.now());
+		},
+	});
 	return status;
 }
 
-async function startWorker(session, title, mode, ...args) {
+async function startWorker(session, title, mode, args, wake) {
 	if (!validId(session)) throw new Error('Invalid worker session ID.');
 	const lock = await open(join(await registry(), `${session}.lock`), 'a', 0o600);
 	try {
@@ -210,10 +249,16 @@ async function startWorker(session, title, mode, ...args) {
 		const code = await exited(spawn('flock', ['-n', '-E', '75', String(WORKER_LOCK_FD)], { stdio }));
 		if (code === 75) return;
 		if (code !== 0) throw new Error('Could not lock the standalone worker.');
-		const child = spawn(process.execPath, [cli, 'worker', session, title, mode, ...args], { detached: true, stdio });
-		await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
-		child.unref();
-		return child;
+		if (wake && !await wake.shouldStart()) return;
+		try {
+			const child = spawn(process.execPath, [cli, 'worker', session, title, mode, ...args], { detached: true, stdio });
+			await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+			child.unref();
+			return child;
+		} catch (error) {
+			if (!wake) throw error;
+			wake.onSpawnError();
+		}
 	} finally { await lock.close(); }
 }
 
@@ -293,7 +338,7 @@ async function launch({ mode, title, cwd, model, thinking }) {
 	const launchId = randomUUID();
 	let child;
 	if (mode === 'standalone') {
-		child = await startWorker(launchId, title, 'launch', work, ...modelArgs);
+		child = await startWorker(launchId, title, 'launch', [work, ...modelArgs]);
 		if (!child) throw new Error('Could not start the standalone worker.');
 	} else {
 		const herdr = async (args, timeout = 8000) => JSON.parse((await exec('herdr', args, { timeout })).stdout).result;

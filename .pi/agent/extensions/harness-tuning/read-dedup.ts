@@ -5,6 +5,7 @@ export const READ_DEDUP_DISABLE_ENV = "PI_HARNESS_READ_DEDUP";
 
 const DEFAULT_MIN_DEDUP_CHARS = 1_200;
 const DEFAULT_MTIME_TOLERANCE_MS = 50;
+const DEFAULT_MAX_CACHED_ENTRIES = 256;
 
 interface CachedReadEntry {
 	toolCallId: string;
@@ -124,6 +125,12 @@ export function createReadDedupTracker(options?: {
 				}
 			}
 
+			if (cache.has(key)) {
+				cache.delete(key);
+			} else if (cache.size >= DEFAULT_MAX_CACHED_ENTRIES) {
+				const oldestKey = cache.keys().next().value;
+				if (oldestKey !== undefined) cache.delete(oldestKey);
+			}
 			cache.set(key, {
 				toolCallId: input.toolCallId,
 				mtimeMs: disk.mtimeMs,
