@@ -109,10 +109,11 @@ OFFICIAL=(
     # wallpaper
     awww
 
-    # wayland clipboard & screenshot
+    # wayland clipboard, screenshot & screen recording
     wl-clipboard
     grim
     slurp
+    wf-recorder
 
     # audio
     pipewire
@@ -168,7 +169,9 @@ mkdir -p "$HOME/.config/quickshell" \
          "$HOME/.config/alacritty" \
          "$HOME/.config/herdr" \
          "$HOME/.config/gtk-3.0" \
-         "$HOME/.config/gtk-4.0"
+         "$HOME/.config/gtk-4.0" \
+         "$HOME/Pictures/wallpapers" \
+         "$HOME/Videos"
 
 # Hyprlock sources this file directly, unlike the compositor's Lua fallback.
 # Make a first login lockable before the first wallpaper is selected. Do not

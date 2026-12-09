@@ -97,3 +97,7 @@ if status is-interactive
 
     _smart_tab_bind
 end
+
+
+# Added by Antigravity CLI installer
+set -gx PATH "/home/zacb/.local/bin" $PATH

@@ -6,8 +6,7 @@ local mainMod = "SUPER"
 local terminal = "alacritty"
 local browser = "helium-browser"
 local menu = "~/.config/quickshell/desktop.sh launcher"
--- Deferred until thunar is installed:
--- local fileManager = "thunar"
+local fileManager = "thunar"
 
 hl.bind(mainMod .. " + RETURN", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + Q", hl.dsp.window.close())
@@ -19,8 +18,7 @@ hl.bind(mainMod .. " + B", hl.dsp.exec_cmd(browser))
 
 hl.bind(mainMod .. " + O", hl.dsp.exec_cmd("loginctl lock-session"))
 
--- Deferred until thunar is set up:
--- hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
+hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
 
 hl.bind(mainMod .. " + D", hl.dsp.exec_cmd(menu))
 hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("~/.config/quickshell/desktop.sh restart"))
@@ -40,6 +38,9 @@ hl.bind(mainMod .. " + SHIFT + L", hl.dsp.window.move({ direction = "right" }))
 -- Screenshots
 hl.bind(mainMod .. " + P", hl.dsp.exec_cmd("sh -c 'g=$(slurp) && grim -g \"$g\" - | wl-copy'"))
 hl.bind(mainMod .. " + SHIFT + P", hl.dsp.exec_cmd("sh -c 'mkdir -p ~/Pictures && grim ~/Pictures/screenshot-$(date +%Y-%m-%d_%H-%M-%S).png'"))
+
+-- Screen recording (toggle)
+hl.bind(mainMod .. " + I", hl.dsp.exec_cmd("~/.config/hypr/scripts/record-screen.sh"))
 
 -- Switch workspaces with mainMod + [0-9]
 for i = 1, 10 do

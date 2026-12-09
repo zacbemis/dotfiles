@@ -6,7 +6,6 @@ STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hypr"
 CURRENT_LINK="$CONFIG/hypr/current_wallpaper"
 TRANSITION_TYPE="${AWWW_TRANSITION_TYPE:-center}"
 TRANSITION_FPS="${AWWW_TRANSITION_FPS:-60}"
-FALLBACK_WALL_DIR="/usr/share/wallpapers/cachyos-wallpapers"
 
 usage() {
     cat <<'EOF'
@@ -37,20 +36,7 @@ resolve_wall_dir() {
         return 0
     fi
 
-    local default_dir="$HOME/Pictures/wallpapers"
-    if [[ -d "$default_dir" ]] && [[ -n "$(find "$default_dir" -maxdepth 1 -type f \
-        \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.bmp' -o -iname '*.avif' -o -iname '*.jxl' \) \
-        -print -quit)" ]]; then
-        printf '%s\n' "$default_dir"
-        return 0
-    fi
-
-    if [[ -d "$FALLBACK_WALL_DIR" ]]; then
-        printf '%s\n' "$FALLBACK_WALL_DIR"
-        return 0
-    fi
-
-    printf '%s\n' "$default_dir"
+    printf '%s\n' "$HOME/Pictures/wallpapers"
 }
 
 list_wallpapers() {

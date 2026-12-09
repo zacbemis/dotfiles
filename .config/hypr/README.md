@@ -14,7 +14,7 @@ Lua configuration in `hyprland.lua` and `hyprmodules/`; Hyprlock and Hypridle us
 **Idle policy:** dim at 150s, lock at 300s, screen off at 330s, suspend at 1800s,
 and **shut down at 3600s**. Edit `hypridle.conf` to change this; restart Hypridle afterward.
 
-Edit `hyprmodules/monitors.lua` for your display (default: 2880×1800 at 60 Hz).
+Edit `hyprmodules/monitors.lua` for your display (default: 2880×1800 at 120 Hz).
 `Super+F` toggles floating manually.
 
 ## Validate
