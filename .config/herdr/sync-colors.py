@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Keep Herdr on the terminal background with visible wallpaper-accent selections."""
+"""Theme Herdr from Wallust's palette with contrast-checked text and selections."""
 
 import argparse
+import colorsys
 import math
 import os
 from pathlib import Path
@@ -11,6 +12,15 @@ import tomllib
 
 BEGIN = "# BEGIN managed wallpaper surfaces"
 END = "# END managed wallpaper surfaces"
+TOKEN_SLOTS = {
+    "red": 1,
+    "green": 2,
+    "yellow": 3,
+    "blue": 4,
+    "mauve": 5,
+    "teal": 6,
+    "peach": 11,
+}
 
 
 def luminance(rgb):
@@ -25,6 +35,51 @@ def contrast(first, second):
     return (light + 0.05) / (dark + 0.05)
 
 
+def blend(start, end, amount):
+    return tuple(math.floor(a + (b - a) * amount + 0.5)
+                 for a, b in zip(start, end))
+
+
+def hex_color(rgb):
+    return "#" + "".join(f"{c:02x}" for c in rgb)
+
+
+def lighten_preserving_chroma(color, target_l, steps=200):
+    r, g, b = (channel / 255 for channel in color)
+    hue, lightness, saturation = colorsys.rgb_to_hls(r, g, b)
+    if saturation <= 0.02:
+        return
+    orig_chroma = (1.0 - abs(2.0 * lightness - 1.0)) * saturation
+    for step in range(1, steps + 1):
+        new_l = lightness + (target_l - lightness) * (step / steps)
+        max_chroma = 1.0 - abs(2.0 * new_l - 1.0)
+        new_s = 0.0 if max_chroma <= 1e-9 else min(1.0, max(saturation, orig_chroma / max_chroma))
+        rr, gg, bb = colorsys.hls_to_rgb(hue, new_l, new_s)
+        yield (
+            math.floor(rr * 255 + 0.5),
+            math.floor(gg * 255 + 0.5),
+            math.floor(bb * 255 + 0.5),
+        )
+
+
+def readable_color(color, backgrounds):
+    # Keep Wallust's hue unchanged when readable; otherwise adjust lightness
+    # in HLS while preserving chroma so distinct hues don't wash out to gray.
+    if all(contrast(color, bg) >= 4.5 for bg in backgrounds):
+        return hex_color(color)
+    endpoint = max(((0, 0, 0), (255, 255, 255)),
+                   key=lambda rgb: min(contrast(rgb, bg) for bg in backgrounds))
+    target_l = 1.0 if endpoint == (255, 255, 255) else 0.0
+    for rgb in lighten_preserving_chroma(color, target_l):
+        if all(contrast(rgb, bg) >= 4.5 for bg in backgrounds):
+            return hex_color(rgb)
+    for step in range(1, 101):
+        rgb = blend(color, endpoint, step / 100)
+        if all(contrast(rgb, bg) >= 4.5 for bg in backgrounds):
+            return hex_color(rgb)
+    raise ValueError("Palette cannot provide readable text; keeping existing colors")
+
+
 def selection_color(palette):
     background = palette["background"]
     fallback = (255, 255, 255) if luminance(background) < 0.179 else (0, 0, 0)
@@ -36,10 +91,9 @@ def selection_color(palette):
     # or darken that same hue until the selection is visible and text is readable.
     for start, end in ((background, accent), (accent, endpoint)):
         for step in range(101):
-            rgb = tuple(math.floor(a + (b - a) * step / 100 + 0.5)
-                        for a, b in zip(start, end))
+            rgb = blend(start, end, step / 100)
             if contrast(rgb, background) >= 2.2 and contrast(rgb, foreground) >= 4.5:
-                return "#" + "".join(f"{c:02x}" for c in rgb)
+                return hex_color(rgb)
     raise ValueError("Palette cannot provide readable selections; keeping existing colors")
 
 
@@ -62,12 +116,15 @@ def load_palette(palette_path: Path) -> dict[str, tuple[int, int, int]]:
         primary = colors.get("primary") if isinstance(colors.get("primary"), dict) else {}
         selection = colors.get("selection") if isinstance(colors.get("selection"), dict) else {}
         normal = colors.get("normal") if isinstance(colors.get("normal"), dict) else {}
+        bright = colors.get("bright") if isinstance(colors.get("bright"), dict) else {}
         raw = {
             "background": primary.get("background"),
             "foreground": primary.get("foreground"),
-            "color4": normal.get("blue"),
             "selection_background": selection.get("background"),
         }
+        names = ("black", "red", "green", "yellow", "blue", "magenta", "cyan", "white")
+        for offset, group in ((0, normal), (8, bright)):
+            raw.update({f"color{offset + i}": group.get(name) for i, name in enumerate(names)})
         return {
             key: parse_hex(value)
             for key, value in raw.items()
@@ -94,17 +151,31 @@ def sync_colors(config_path: Path, palette_path: Path) -> bool:
     if "background" not in palette:
         raise ValueError(f"No valid background in {palette_path}; keeping existing colors")
     surface = selection_color(palette)
+    background = palette["background"]
+    foreground = palette.get(
+        "foreground", (255, 255, 255) if luminance(background) < 0.179 else (0, 0, 0)
+    )
+    backgrounds = (background, parse_hex(surface))
+    text = readable_color(foreground, backgrounds)
     colors = {
         "panel_bg": "reset",
         "sidebar_bg": "reset",
         "surface0": "reset",
+        "surface1": surface,
         # Herdr uses this as the active tab foreground when panel_bg is reset.
         # Reset both to inherit the host foreground, checked against the tint.
         "surface_dim": "reset",
         "active_row_bg": surface,
         "selection_bg": surface,
         "accent": surface,  # Active tabs share Herdr's global accent token.
+        "text": text,
+        "subtext0": text,
+        "overlay0": text,
+        "overlay1": text,
     }
+    for token, slot in TOKEN_SLOTS.items():
+        source = palette.get(f"color{slot}", palette.get("color4", foreground))
+        colors[token] = readable_color(source, backgrounds)
     # Resolve the dotfiles symlink before replacing its target atomically.
     target = config_path.resolve(strict=True)
     original = target.read_text()

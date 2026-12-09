@@ -11,10 +11,10 @@ SPEC = importlib.util.spec_from_file_location("herdr_colors", ROOT / ".config/he
 COLORS = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(COLORS)
 
-CONFIG = '''[theme]
+CONFIG = '''onboarding = false
+[theme]
 name = "terminal"
 [theme.custom]
-blue = "#abcdef"
 # BEGIN managed wallpaper surfaces
 panel_bg = "#000000"
 # END managed wallpaper surfaces
@@ -45,6 +45,11 @@ class HerdrColorsTests(unittest.TestCase):
         self.assertGreaterEqual(COLORS.contrast(rgb, foreground), 4.5)
         for key in ("active_row_bg", "selection_bg"):
             self.assertEqual(custom[key], selected, key)
+        self.assertEqual(custom["surface1"], selected)
+        for key in (*COLORS.TOKEN_SLOTS, "text", "subtext0", "overlay0", "overlay1"):
+            color = COLORS.parse_hex(custom[key])
+            for surface in (background, rgb):
+                self.assertGreaterEqual(COLORS.contrast(color, surface), 4.5, key)
         return rgb
 
     def test_normal_background_and_visible_selections_preserve_other_settings(self):
@@ -56,7 +61,7 @@ class HerdrColorsTests(unittest.TestCase):
         rgb = self.assert_readable_selection(custom, (19, 29, 12), (212, 212, 212))
         self.assertGreater(rgb[0], rgb[1])  # Retain the wallpaper's golden accent.
         self.assertGreater(rgb[1], rgb[2])
-        self.assertEqual(custom["blue"], "#abcdef")
+        self.assertFalse(parsed["onboarding"])
         self.assertEqual(parsed["keys"]["new_tab"], "alt+n")
         self.assertFalse(parsed["ui"]["confirm_close"])
         self.assertFalse(self.sync())
@@ -76,6 +81,79 @@ class HerdrColorsTests(unittest.TestCase):
         self.sync()
         custom = tomllib.loads(self.config.read_text())["theme"]["custom"]
         self.assert_readable_selection(custom, (16, 19, 8), (195, 196, 193))
+
+    def test_every_status_color_comes_from_wallust_not_semantic_ansi(self):
+        slots = {
+            1: "#f2dddd", 2: "#eed2ca", 3: "#ffe7d0", 4: "#9a5452",
+            5: "#eecaca", 6: "#f2dcd0", 11: "#fbe2ce",
+        }
+        self.palette.write_text(
+            "background #261f1f\nforeground #fbf2ee\n"
+            + "".join(f"color{slot} {value}\n" for slot, value in slots.items())
+        )
+        self.sync()
+        custom = tomllib.loads(self.config.read_text())["theme"]["custom"]
+        self.assert_readable_selection(custom, (38, 31, 31), (251, 242, 238))
+        for token, slot in COLORS.TOKEN_SLOTS.items():
+            rgb = COLORS.parse_hex(custom[token])
+            self.assertGreater(rgb[0], rgb[1], token)
+            if slot != 4:
+                self.assertEqual(custom[token], slots[slot], token)
+
+        slots[2] = "#f0e0c0"
+        self.palette.write_text(
+            "background #261f1f\nforeground #fbf2ee\n"
+            + "".join(f"color{slot} {value}\n" for slot, value in slots.items())
+        )
+        self.sync()
+        updated = tomllib.loads(self.config.read_text())["theme"]["custom"]
+        self.assertEqual(updated["green"], slots[2])
+        self.assertEqual(updated["teal"], custom["teal"])
+
+    def test_dim_wallust_status_colors_are_adjusted_on_dark_and_light_backgrounds(self):
+        for background, foreground, dim in (
+            ("#101010", "#ffffff", "#302020"),
+            ("#ffffff", "#101010", "#eee0e0"),
+        ):
+            with self.subTest(background=background):
+                self.palette.write_text(
+                    f"background {background}\nforeground {foreground}\ncolor4 #905050\n"
+                    + "".join(f"color{slot} {dim}\n"
+                              for slot in COLORS.TOKEN_SLOTS.values() if slot != 4)
+                )
+                self.sync()
+                custom = tomllib.loads(self.config.read_text())["theme"]["custom"]
+                self.assert_readable_selection(
+                    custom, COLORS.parse_hex(background), COLORS.parse_hex(foreground)
+                )
+                self.assertNotEqual(custom["green"], dim)
+
+    def test_dim_wallust_status_colors_preserve_chroma_when_lightened(self):
+        self.palette.write_text(
+            "background #251f1f\nforeground #fbf2ee\n"
+            "color1 #642226\ncolor2 #5b5f24\ncolor3 #244671\n"
+            "color4 #9a3b39\ncolor5 #37639e\ncolor6 #b56642\ncolor11 #295084\n"
+        )
+        self.sync()
+        custom = tomllib.loads(self.config.read_text())["theme"]["custom"]
+        self.assert_readable_selection(custom, (0x25, 0x1F, 0x1F), (0xFB, 0xF2, 0xEE))
+        # Each hue should keep meaningful chroma instead of bleaching to near-gray.
+        for token in COLORS.TOKEN_SLOTS:
+            r, g, b = COLORS.parse_hex(custom[token])
+            spread = max(r, g, b) - min(r, g, b)
+            self.assertGreaterEqual(spread, 60, f"{token}={custom[token]}")
+        # Distinct hue families stay separated (olive green vs sky blue vs peach teal).
+        green = COLORS.parse_hex(custom["green"])
+        mauve = COLORS.parse_hex(custom["mauve"])
+        teal = COLORS.parse_hex(custom["teal"])
+        self.assertGreater(green[1], green[2])
+        self.assertGreater(mauve[2], mauve[0])
+        self.assertGreater(teal[0], teal[2])
+
+    def test_template_exports_the_full_unblended_wallust_palette(self):
+        template = (ROOT / ".config/wallust/templates/colors-herdr.conf").read_text()
+        for slot in range(16):
+            self.assertIn(f"color{slot} {{{{color{slot}}}}}", template.splitlines())
 
     def test_background_only_palettes_have_readable_fallbacks(self):
         for background, foreground in (((0, 0, 0), (255, 255, 255)),
@@ -133,11 +211,17 @@ class HerdrColorsTests(unittest.TestCase):
             '[colors.primary]\nbackground = "#1F1F20"\nforeground = "#E3D9F2"\n'
             '[colors.selection]\nbackground = "#7A9CEE"\n'
             '[colors.normal]\nblue = "#7A9CEE"\n'
+            'green = "#dac5f0"\ncyan = "#e1c5f0"\n'
+            '[colors.bright]\nyellow = "#edd5f0"\n'
         )
         self.assertTrue(COLORS.sync_colors(self.config, alacritty))
         custom = tomllib.loads(self.config.read_text())["theme"]["custom"]
         rgb = self.assert_readable_selection(custom, (0x1F, 0x1F, 0x20), (0xE3, 0xD9, 0xF2))
         self.assertGreater(rgb[2], rgb[0])  # Retain the blue accent.
+        palette = COLORS.load_palette(alacritty)
+        self.assertEqual(palette["color2"], (0xDA, 0xC5, 0xF0))
+        self.assertEqual(palette["color6"], (0xE1, 0xC5, 0xF0))
+        self.assertEqual(palette["color11"], (0xED, 0xD5, 0xF0))
 
     def test_default_palette_prefers_herdr_then_alacritty(self):
         cfg = self.root / "xdg"

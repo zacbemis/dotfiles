@@ -1,21 +1,33 @@
 onboarding = false
 
-# Inherit the host terminal's wallpaper-generated ANSI palette (Wallust).
+# Use Wallust colors, with explicit overrides rather than semantic ANSI hues.
 [theme]
 name = "terminal"
 auto_switch = false
 
 [theme.custom]
-# Normal terminal background, with a contrasting wallpaper-accent selection tint.
+# Wallust supplies all UI hues; the sync script enforces readable contrast.
 # Keep panel_bg and surface_dim reset so active tab labels inherit readable text.
 # BEGIN managed wallpaper surfaces
 panel_bg = "reset"
 sidebar_bg = "reset"
 surface0 = "reset"
+surface1 = "#923937"
 surface_dim = "reset"
-active_row_bg = "#375b52"
-selection_bg = "#375b52"
-accent = "#375b52"
+active_row_bg = "#923937"
+selection_bg = "#923937"
+accent = "#923937"
+text = "#fbf2ee"
+subtext0 = "#fbf2ee"
+overlay0 = "#fbf2ee"
+overlay1 = "#fbf2ee"
+red = "#fcbbbd"
+green = "#cbd086"
+yellow = "#adcef9"
+blue = "#ffbab9"
+mauve = "#aaceff"
+teal = "#ffbc9d"
+peach = "#a9ceff"
 # END managed wallpaper surfaces
 # Herdr also uses accent for other UI highlights.
 

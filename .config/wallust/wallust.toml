@@ -4,9 +4,9 @@
 backend = "resized"
 color_space = "lch"
 palette = "dark16"
-fallback_generator = "complementary"
+fallback_generator = "interpolate"
 check_contrast = true
-saturation = 35
+saturation = 55
 
 [templates]
 hyprland = { template = 'colors-hyprland.conf', target = '~/.config/hypr/colors/colors.conf' }

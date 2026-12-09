@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Keep bars/inactive tabs/sidebar on the normal terminal background, with
 # selected tabs/sidebar rows on a contrasting wallpaper-accent tint.
-python3 "$(dirname -- "${BASH_SOURCE[0]}")/sync-colors.py" || true
+python3 "$(dirname -- "${BASH_SOURCE[0]}")/sync-colors.py"
 
 # SIGWINCH makes attached clients re-query the host terminal's ANSI palette,
 # also refreshing the palette inherited by their panes. Never signal headless

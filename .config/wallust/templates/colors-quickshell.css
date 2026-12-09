@@ -24,10 +24,10 @@
 @define-color primary_fixed {{color15}};
 @define-color inverse_primary {{color12}};
 
-@define-color secondary {{color14}};
+@define-color secondary {{color13}};
 @define-color on_secondary {{background}};
 
-@define-color tertiary {{color13}};
+@define-color tertiary {{color14}};
 @define-color on_tertiary {{background}};
 
 @define-color error {{ '#F38BA8' | blend('#F38BA8' | blend(color9 | lighten(0.35))) | saturate(0.15) }};
